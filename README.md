@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="android/res/mipmap-xxxhdpi/ic_launcher.png" alt="DEADLINE: ASHWOOD 3D Logo" width="128" />
+
 # DEADLINE: ASHWOOD 3D
 
 **A lightweight, open-source 3D zombie-apocalypse survival shooter for Android & Windows.**  

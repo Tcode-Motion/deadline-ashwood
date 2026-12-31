@@ -1,0 +1,79 @@
+// Android / Dual-Platform C ABI bridge for shared Blood gameplay core.
+// Uses std.hot opaque box handle (zero mutable globals, safe across calls).
+namespace ashwood3d
+
+pub struct CoreHandle {
+    pub g: Game3D
+    pub insts: Vec<AshwoodInstance>
+    pub models: Vec<AshwoodModelDraw>
+    pub quads: Vec<AshwoodUIQuad>
+    pub frame: AshwoodFrameCB
+}
+
+@export("ash_core_init")
+pub fn ash_core_init(loaded_models: u32) -> u64 {
+    let g: Game3D = new_game_3d()
+    g.loaded_models = loaded_models
+    g.touchpad_mode = true
+    let h: CoreHandle = CoreHandle {
+        g: move g,
+        insts: Vec.with_capacity<AshwoodInstance>(1024u64),
+        models: Vec.with_capacity<AshwoodModelDraw>(256u64),
+        quads: Vec.with_capacity<AshwoodUIQuad>(1024u64),
+        frame: AshwoodFrameCB {},
+    }
+    match std.hot.try_box_new<CoreHandle>(move h) {
+        .Ok { value } => value
+        .Err { .. } => 0u64
+    }
+}
+
+@export("ash_core_step")
+pub fn ash_core_step(handle: u64, inp: AshwoodInput, dt: f32) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    provide { AudioOut } {
+        let _ = std.hot.try_with_box_mut<CoreHandle, u32>(handle, |mut h: CoreHandle| -> u32 {
+            step_game_3d(mut h.g, inp, dt)
+            if dt > 0.0005 {
+                h.g.fps = h.g.fps * 0.90 + (1.0 / max_f32(dt, 0.001)) * 0.10
+            }
+            1u32
+        })
+    }
+    1u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct AshCoreCounts {
+    pub inst_count: u32 = 0u32
+    pub model_count: u32 = 0u32
+    pub quad_count: u32 = 0u32
+    pub phase_id: u32 = 0u32
+}
+
+@export("ash_core_build_frame")
+pub fn ash_core_build_frame(
+    handle: u64,
+    mut out_frame: AshwoodFrameCB,
+    mut out_counts: AshCoreCounts,
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let _ = std.hot.try_with_box_mut<CoreHandle, u32>(handle, |mut h: CoreHandle| -> u32 {
+        let f: AshwoodFrameCB = build_frame(h.g, mut h.insts, mut h.models, mut h.quads)
+        out_frame = f
+        out_counts.inst_count = h.insts.len().to_u32()
+        out_counts.model_count = h.models.len().to_u32()
+        out_counts.quad_count = h.quads.len().to_u32()
+        out_counts.phase_id = if h.g.phase is .Playing { 1u32 } else if h.g.phase is .Title { 0u32 } else { 2u32 }
+        1u32
+    })
+    1u32
+}
+
+@export("ash_core_shutdown")
+pub fn ash_core_shutdown(handle: u64) {
+    if handle != 0u64 {
+        let _ = std.hot.try_box_drop<CoreHandle>(handle)
+    }
+}

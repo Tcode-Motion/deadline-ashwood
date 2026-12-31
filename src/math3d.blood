@@ -1,0 +1,208 @@
+namespace ashwood3d
+
+pub const PI: f32 = 3.1415927
+pub const TAU: f32 = 6.2831853
+
+pub fn abs_f32(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+pub fn min_f32(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+pub fn max_f32(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+pub fn sqrt_f32(x: f32) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    let g: f32 = if x > 1.0 { x * 0.5 } else { 1.0 }
+    let i: u64 = 0u64
+    while i < 8u64 { g = 0.5 * (g + x / g); i += 1u64 }
+    g
+}
+
+pub fn wrap_angle(a: f32) -> f32 {
+    let r: f32 = a
+    while r > PI { r -= TAU }
+    while r < -PI { r += TAU }
+    r
+}
+
+pub fn sin_f32(a: f32) -> f32 {
+    let x: f32 = wrap_angle(a)
+    let x2: f32 = x * x
+    let x3: f32 = x2 * x
+    let x5: f32 = x3 * x2
+    let x7: f32 = x5 * x2
+    x - x3 / 6.0 + x5 / 120.0 - x7 / 5040.0
+}
+
+pub fn cos_f32(a: f32) -> f32 { sin_f32(a + PI * 0.5) }
+pub fn tan_f32(a: f32) -> f32 {
+    let c: f32 = cos_f32(a)
+    if abs_f32(c) < 0.0001 { return 10000.0 }
+    sin_f32(a) / c
+}
+
+@derive(Copy)
+pub struct Vec3 {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+}
+
+pub fn v3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+pub fn v3_add(a: Vec3, b: Vec3) -> Vec3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn v3_sub(a: Vec3, b: Vec3) -> Vec3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn v3_mul(a: Vec3, s: f32) -> Vec3 { v3(a.x * s, a.y * s, a.z * s) }
+pub fn v3_dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn v3_cross(a: Vec3, b: Vec3) -> Vec3 {
+    v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+pub fn v3_len(a: Vec3) -> f32 { sqrt_f32(v3_dot(a, a)) }
+pub fn v3_norm(a: Vec3) -> Vec3 {
+    let l: f32 = v3_len(a)
+    if l < 0.00001 { return v3(0.0, 0.0, 0.0) }
+    v3(a.x / l, a.y / l, a.z / l)
+}
+
+// Column-major 4x4 matrix (matches HLSL default: mul(mvp, float4(pos, 1.0)))
+pub fn mat4_mul(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
+    let out: [f32; 16] = [0.0; 16]
+    let col: u64 = 0u64
+    while col < 4u64 {
+        let row: u64 = 0u64
+        while row < 4u64 {
+            out[col * 4u64 + row] =
+                a[0u64 * 4u64 + row] * b[col * 4u64 + 0u64] +
+                a[1u64 * 4u64 + row] * b[col * 4u64 + 1u64] +
+                a[2u64 * 4u64 + row] * b[col * 4u64 + 2u64] +
+                a[3u64 * 4u64 + row] * b[col * 4u64 + 3u64]
+            row += 1u64
+        }
+        col += 1u64
+    }
+    out
+}
+
+pub fn mat4_trs_yaw(pos: Vec3, yaw: f32, scale: Vec3) -> [f32; 16] {
+    let c: f32 = cos_f32(yaw)
+    let s: f32 = sin_f32(yaw)
+    [
+        c * scale.x, 0.0, -s * scale.x, 0.0,
+        0.0, scale.y, 0.0, 0.0,
+        s * scale.z, 0.0, c * scale.z, 0.0,
+        pos.x, pos.y, pos.z, 1.0,
+    ]
+}
+
+// Rotation around local X (pitch) then Y (yaw), with non-uniform scale & translation
+pub fn mat4_trs_yx(pos: Vec3, yaw: f32, pitch: f32, scale: Vec3) -> [f32; 16] {
+    let cy: f32 = cos_f32(yaw)
+    let sy: f32 = sin_f32(yaw)
+    let cp: f32 = cos_f32(pitch)
+    let sp: f32 = sin_f32(pitch)
+    [
+        cy * scale.x,       0.0,          -sy * scale.x,      0.0,
+        sy * sp * scale.y,  cp * scale.y,  cy * sp * scale.y, 0.0,
+        sy * cp * scale.z, -sp * scale.z,  cy * cp * scale.z, 0.0,
+        pos.x,              pos.y,         pos.z,             1.0,
+    ]
+}
+
+// Right-handed look-at view matrix (+Y up, -Z forward)
+pub fn mat4_look_at_rh(eye: Vec3, target: Vec3, up: Vec3) -> [f32; 16] {
+    let f: Vec3 = v3_norm(v3_sub(target, eye))
+    let s: Vec3 = v3_norm(v3_cross(f, up))
+    let u: Vec3 = v3_cross(s, f)
+    [
+        s.x, u.x, -f.x, 0.0,
+        s.y, u.y, -f.y, 0.0,
+        s.z, u.z, -f.z, 0.0,
+        -v3_dot(s, eye), -v3_dot(u, eye), v3_dot(f, eye), 1.0,
+    ]
+}
+
+// Infinite Reverse-Z RH perspective projection (near -> 1.0, inf -> 0.0)
+// Matches D3D11 D32_FLOAT with D3D11_COMPARISON_GREATER_EQUAL & clear depth = 0.0!
+pub fn mat4_perspective_inf_rev_rh(fov_y_rad: f32, aspect: f32, z_near: f32) -> [f32; 16] {
+    let f: f32 = 1.0 / tan_f32(fov_y_rad * 0.5)
+    let safe_aspect: f32 = if aspect > 0.05 { aspect } else { 1.777 }
+    [
+        f / safe_aspect, 0.0, 0.0, 0.0,
+        0.0, f, 0.0, 0.0,
+        0.0, 0.0, 0.0, -1.0,
+        0.0, 0.0, z_near, 0.0,
+    ]
+}
+
+// Exact 3D Ray vs AABB slab intersection (returns t >= 0, or -1.0 on miss)
+pub fn ray_aabb(ro: Vec3, rd: Vec3, bmin: Vec3, bmax: Vec3) -> f32 {
+    let tmin: f32 = 0.0
+    let tmax: f32 = 100000.0
+
+    if abs_f32(rd.x) < 0.00001 {
+        if ro.x < bmin.x || ro.x > bmax.x { return -1.0 }
+    } else {
+        let inv: f32 = 1.0 / rd.x
+        let t1: f32 = (bmin.x - ro.x) * inv
+        let t2: f32 = (bmax.x - ro.x) * inv
+        if t1 > t2 { let tmp: f32 = t1; t1 = t2; t2 = tmp }
+        tmin = max_f32(tmin, t1)
+        tmax = min_f32(tmax, t2)
+        if tmin > tmax { return -1.0 }
+    }
+
+    if abs_f32(rd.y) < 0.00001 {
+        if ro.y < bmin.y || ro.y > bmax.y { return -1.0 }
+    } else {
+        let inv: f32 = 1.0 / rd.y
+        let t1: f32 = (bmin.y - ro.y) * inv
+        let t2: f32 = (bmax.y - ro.y) * inv
+        if t1 > t2 { let tmp: f32 = t1; t1 = t2; t2 = tmp }
+        tmin = max_f32(tmin, t1)
+        tmax = min_f32(tmax, t2)
+        if tmin > tmax { return -1.0 }
+    }
+
+    if abs_f32(rd.z) < 0.00001 {
+        if ro.z < bmin.z || ro.z > bmax.z { return -1.0 }
+    } else {
+        let inv: f32 = 1.0 / rd.z
+        let t1: f32 = (bmin.z - ro.z) * inv
+        let t2: f32 = (bmax.z - ro.z) * inv
+        if t1 > t2 { let tmp: f32 = t1; t1 = t2; t2 = tmp }
+        tmin = max_f32(tmin, t1)
+        tmax = min_f32(tmax, t2)
+        if tmin > tmax { return -1.0 }
+    }
+
+    tmin
+}
+
+// 3D Ray vs Sphere (returns hit t >= 0, or -1.0 on miss) — used for Headshot hitboxes!
+pub fn ray_sphere(ro: Vec3, rd: Vec3, center: Vec3, radius: f32) -> f32 {
+    let oc: Vec3 = v3_sub(ro, center)
+    let b: f32 = v3_dot(oc, rd)
+    let c: f32 = v3_dot(oc, oc) - radius * radius
+    let disc: f32 = b * b - c
+    if disc < 0.0 { return -1.0 }
+    let t: f32 = -b - sqrt_f32(disc)
+    if t >= 0.0 { return t }
+    let t2: f32 = -b + sqrt_f32(disc)
+    if t2 >= 0.0 { return t2 }
+    -1.0
+}
+
+// Deterministic xorshift64 PRNG
+pub fn rng_next(mut s: u64) -> u64 {
+    let x: u64 = if s == 0u64 { 0x9e3779b97f4a7c15u64 } else { s }
+    x = x ^ (x << 13u64)
+    x = x ^ (x >> 7u64)
+    x = x ^ (x << 17u64)
+    s = x
+    x
+}
+
+pub fn rng_f32(mut s: u64) -> f32 {
+    (rng_next(mut s) & 0xffffffu64).to_f32() / 16777216.0
+}
+
+pub fn rng_range(mut s: u64, lo: f32, hi: f32) -> f32 {
+    lo + (hi - lo) * rng_f32(mut s)
+}

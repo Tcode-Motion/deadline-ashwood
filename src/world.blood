@@ -1,0 +1,183 @@
+namespace ashwood3d
+
+fn add_box(mut b: Vec<Box3D>, cx: f32, cy: f32, cz: f32, sx: f32, sy: f32, sz: f32, r: f32, g: f32, bl: f32, rough: f32, collide: bool) {
+    b.push(Box3D { cx, cy, cz, sx, sy, sz, r, g, b: bl, rough, mesh: MESH_BOX, collide, is_emissive: 0.0 })
+}
+
+fn add_prop(mut props: Vec<Prop3D>, mut cols: Vec<Box3D>, model_id: u32, x: f32, z: f32, yaw: f32, height: f32, cw: f32, cd: f32, add_col: bool) {
+    props.push(Prop3D { model_id, x, y: 0.0, z, yaw, height })
+    if add_col {
+        // Invisible collision proxy matching real GLB footprint
+        cols.push(Box3D { cx: x, cy: 0.0, cz: z, sx: cw, sy: height, sz: cd, r: 0.0, g: 0.0, b: 0.0, rough: 1.0, mesh: 99.0, collide: true, is_emissive: 0.0 })
+    }
+}
+
+fn add_vehicle(mut vehs: Vec<Vehicle3D>, model_id: u32, x: f32, z: f32, yaw: f32, height: f32, radius: f32) {
+    vehs.push(Vehicle3D { model_id, x, z, yaw, speed: 0.0, height, radius })
+}
+
+// Build an enterable 3D building with thick walls, wide front+back doorways, floor, roof & glowing interior beacon!
+fn add_enterable_building(mut b: Vec<Box3D>, cx: f32, cz: f32, w: f32, d: f32, h: f32, wr: f32, wg: f32, wb: f32, lr: f32, lg: f32, lb: f32) {
+    let wt: f32 = 0.55
+    let door: f32 = 4.2
+    let side_len: f32 = (w - door) * 0.5
+    // Interior floor slab
+    add_box(mut b, cx, 0.0, cz, w, 0.12, d, 0.36, 0.34, 0.30, 0.85, false)
+    // Left & Right solid walls
+    add_box(mut b, cx - w * 0.5, 0.0, cz, wt, h, d, wr, wg, wb, 0.82, true)
+    add_box(mut b, cx + w * 0.5, 0.0, cz, wt, h, d, wr, wg, wb, 0.82, true)
+    // Front wall with wide open doorway
+    add_box(mut b, cx - door * 0.5 - side_len * 0.5, 0.0, cz - d * 0.5, side_len, h, wt, wr, wg, wb, 0.82, true)
+    add_box(mut b, cx + door * 0.5 + side_len * 0.5, 0.0, cz - d * 0.5, side_len, h, wt, wr, wg, wb, 0.82, true)
+    // Back wall with wide open doorway
+    add_box(mut b, cx - door * 0.5 - side_len * 0.5, 0.0, cz + d * 0.5, side_len, h, wt, wr, wg, wb, 0.82, true)
+    add_box(mut b, cx + door * 0.5 + side_len * 0.5, 0.0, cz + d * 0.5, side_len, h, wt, wr, wg, wb, 0.82, true)
+    // Door lintels & Roof overhead (high enough for player + TPS camera!)
+    add_box(mut b, cx, h - 0.9, cz - d * 0.5, door, 0.9, wt, wr * 0.85, wg * 0.85, wb * 0.85, 0.8, true)
+    add_box(mut b, cx, h - 0.9, cz + d * 0.5, door, 0.9, wt, wr * 0.85, wg * 0.85, wb * 0.85, 0.8, true)
+    add_box(mut b, cx, h, cz, w + 1.0, 0.55, d + 1.0, wr * 0.65, wg * 0.65, wb * 0.65, 0.78, true)
+    // Glowing interior beacon strip
+    b.push(Box3D { cx, cy: h - 0.25, cz, sx: 2.2, sy: 0.18, sz: 0.6, r: lr, g: lg, b: lb, rough: 0.2, mesh: MESH_BOX, collide: false, is_emissive: 1.8 })
+}
+
+pub fn build_ashwood_3d_world() -> (Vec<Box3D>, Vec<Prop3D>, Vec<Vehicle3D>, Vec<Tree3D>, Vec<Pickup3D>) {
+    let b: Vec<Box3D> = []
+    let props: Vec<Prop3D> = []
+    let vehs: Vec<Vehicle3D> = []
+    let t: Vec<Tree3D> = []
+    let p: Vec<Pickup3D> = []
+
+    // --- Expansive 290m x 290m asphalt road network (main cross + outer loop avenues!) ---
+    let road_len: f32 = WORLD_HALF * 2.0
+    add_box(mut b, 0.0, 0.0, 0.0, road_len, 0.04, 14.0, 0.09, 0.10, 0.11, 0.92, false)
+    add_box(mut b, 0.0, 0.0, 0.0, 14.0, 0.04, road_len, 0.09, 0.10, 0.11, 0.92, false)
+    add_box(mut b, 0.0, 0.0,  70.0, road_len, 0.04, 12.0, 0.09, 0.10, 0.11, 0.92, false)
+    add_box(mut b, 0.0, 0.0, -70.0, road_len, 0.04, 12.0, 0.09, 0.10, 0.11, 0.92, false)
+    add_box(mut b,  70.0, 0.0, 0.0, 12.0, 0.04, road_len, 0.09, 0.10, 0.11, 0.92, false)
+    add_box(mut b, -70.0, 0.0, 0.0, 12.0, 0.04, road_len, 0.09, 0.10, 0.11, 0.92, false)
+
+    // Main avenue sidewalks
+    add_box(mut b, 0.0, 0.0, 8.2, road_len, 0.14, 2.4, 0.24, 0.23, 0.22, 0.88, false)
+    add_box(mut b, 0.0, 0.0, -8.2, road_len, 0.14, 2.4, 0.24, 0.23, 0.22, 0.88, false)
+    add_box(mut b, 8.2, 0.0, 0.0, 2.4, 0.14, road_len, 0.24, 0.23, 0.22, 0.88, false)
+    add_box(mut b, -8.2, 0.0, 0.0, 2.4, 0.14, road_len, 0.24, 0.23, 0.22, 0.88, false)
+
+    // Faded yellow center highway stripes
+    let hx: f32 = -132.0
+    while hx <= 132.0 {
+        if hx < -9.0 || hx > 9.0 {
+            add_box(mut b, hx, 0.05, 0.0, 4.0, 0.02, 0.30, 0.68, 0.52, 0.16, 0.85, false)
+            add_box(mut b, 0.0, 0.05, hx, 0.30, 0.02, 4.0, 0.68, 0.52, 0.16, 0.85, false)
+        }
+        hx += 10.0
+    }
+
+    // --- TWO ENTERABLE 3D BUILDINGS right near spawn! ---
+    // 1. Enterable Ashwood Safe House Clinic (walk right through front/back doors!)
+    add_enterable_building(mut b, -18.0, 18.0, 14.0, 12.0, 4.6, 0.78, 0.76, 0.72, 0.20, 0.95, 0.45)
+    // 2. Enterable Supply Garage Bay
+    add_enterable_building(mut b,  18.0, -18.0, 14.0, 12.0, 4.8, 0.56, 0.44, 0.36, 0.98, 0.72, 0.22)
+
+    // --- Real CC0 Buildings Across Ashwood Town ---
+    add_prop(mut props, mut b, MOD_HOSPITAL,    -34.0, -34.0,  0.0, 12.5, 16.0, 13.0, true)
+    add_prop(mut props, mut b, MOD_GAS_STATION,  38.0, -34.0,  0.0,  7.8, 16.0, 12.0, true)
+    add_prop(mut props, mut b, MOD_TOWN_HALL,   -40.0,  40.0,  3.14, 14.0, 18.0, 14.0, true)
+    add_prop(mut props, mut b, MOD_MARKET,       34.0,  32.0,  3.14,  8.5, 14.0, 11.0, true)
+    add_prop(mut props, mut b, MOD_CORNER_SHOP, -52.0, -24.0,  1.57,  9.5, 11.0, 11.0, true)
+    add_prop(mut props, mut b, MOD_BANK,         52.0, -24.0, -1.57, 11.0, 13.0, 11.0, true)
+    add_prop(mut props, mut b, MOD_HOTEL,        52.0,  36.0, -1.57, 18.0, 14.0, 12.0, true)
+    add_prop(mut props, mut b, MOD_TOWER,       -52.0,  34.0,  1.57, 20.0, 14.0, 13.0, true)
+    add_prop(mut props, mut b, MOD_SCHOOL,        0.0, -52.0,  0.0, 11.5, 22.0, 14.0, true)
+    add_prop(mut props, mut b, MOD_GARAGE,        0.0,  52.0,  3.14,  9.0, 16.0, 12.0, true)
+    // Outer district expansion buildings
+    add_prop(mut props, mut b, MOD_HOUSE_LARGE, -96.0, -36.0,  0.0,  8.5, 11.0, 10.0, true)
+    add_prop(mut props, mut b, MOD_HOUSE,       -96.0,  36.0,  3.14, 6.8,  9.0,  8.0, true)
+    add_prop(mut props, mut b, MOD_MARKET,       96.0, -36.0,  0.0,  8.5, 14.0, 11.0, true)
+    add_prop(mut props, mut b, MOD_HOTEL,        96.0,  36.0,  3.14, 17.5, 14.0, 12.0, true)
+    add_prop(mut props, mut b, MOD_HOUSE_LARGE, -36.0, -96.0,  0.0,  8.5, 11.0, 10.0, true)
+    add_prop(mut props, mut b, MOD_HOUSE,        36.0, -96.0,  0.0,  6.8,  9.0,  8.0, true)
+    add_prop(mut props, mut b, MOD_BANK,        -36.0,  96.0,  3.14, 11.0, 13.0, 11.0, true)
+    add_prop(mut props, mut b, MOD_CORNER_SHOP,  36.0,  96.0,  3.14,  9.5, 11.0, 11.0, true)
+    add_prop(mut props, mut b, MOD_HOSPITAL,     96.0, -96.0, -1.57, 12.5, 16.0, 13.0, true)
+    add_prop(mut props, mut b, MOD_TOWER,       -96.0,  96.0,  1.57, 20.0, 14.0, 13.0, true)
+
+    // --- Drivable CC0 Vehicles (Press [F] near any car to drive & ram zombies!) ---
+    add_vehicle(mut vehs, MOD_POLICE_CAR,   -7.5,  -2.5,  0.0,  1.85, 2.2)
+    add_vehicle(mut vehs, MOD_SEDAN,        11.0,   3.2, -1.57, 1.65, 2.1)
+    add_vehicle(mut vehs, MOD_FIRE_TRUCK,  -28.0,   3.5,  1.57, 3.10, 2.7)
+    add_vehicle(mut vehs, MOD_HEAVY_TRUCK,  28.0,  -3.5, -1.57, 3.20, 2.8)
+    add_vehicle(mut vehs, MOD_SEDAN,         3.5, -24.0,  0.05, 1.65, 2.1)
+    add_vehicle(mut vehs, MOD_POLICE_CAR,   -3.5,  26.0,  3.14, 1.85, 2.2)
+    add_vehicle(mut vehs, MOD_SEDAN,        70.0,  22.0,  0.0,  1.65, 2.1)
+    add_vehicle(mut vehs, MOD_POLICE_CAR,  -70.0, -22.0,  3.14, 1.85, 2.2)
+
+    // --- Streetlamps, Benches, Barrels & Crates ---
+    add_prop(mut props, mut b, MOD_STREETLAMP,  -9.2,  -9.2,  0.0, 6.2, 0.5, 0.5, true)
+    add_prop(mut props, mut b, MOD_STREETLAMP,   9.2,  -9.2,  0.0, 6.2, 0.5, 0.5, true)
+    add_prop(mut props, mut b, MOD_STREETLAMP,  -9.2,   9.2,  0.0, 6.2, 0.5, 0.5, true)
+    add_prop(mut props, mut b, MOD_STREETLAMP,   9.2,   9.2,  0.0, 6.2, 0.5, 0.5, true)
+    add_prop(mut props, mut b, MOD_STREETLAMP, -34.0,  -9.2,  0.0, 6.2, 0.5, 0.5, true)
+    add_prop(mut props, mut b, MOD_STREETLAMP,  34.0,   9.2,  0.0, 6.2, 0.5, 0.5, true)
+    add_prop(mut props, mut b, MOD_STREETLAMP, -62.0,  -9.2,  0.0, 6.2, 0.5, 0.5, true)
+    add_prop(mut props, mut b, MOD_STREETLAMP,  62.0,   9.2,  0.0, 6.2, 0.5, 0.5, true)
+
+    add_prop(mut props, mut b, MOD_BENCH,  -14.0,  8.2,  0.0, 0.95, 2.2, 0.9, false)
+    add_prop(mut props, mut b, MOD_BENCH,   14.0, -8.2,  3.14, 0.95, 2.2, 0.9, false)
+    add_prop(mut props, mut b, MOD_BARREL,  -7.8, -12.0, 0.0, 1.10, 0.8, 0.8, true)
+    add_prop(mut props, mut b, MOD_CRATE,    7.6, -11.5, 0.2, 1.25, 1.3, 1.3, true)
+    add_prop(mut props, mut b, MOD_BARREL,   8.0,  12.5, 0.4, 1.10, 0.8, 0.8, true)
+    add_prop(mut props, mut b, MOD_CRATE,   -8.2,  12.2, 0.3, 1.25, 1.3, 1.3, true)
+
+    // --- Perimeter quarantine walls ---
+    add_box(mut b, 0.0, 0.0, -WORLD_HALF, WORLD_HALF * 2.0, 6.0, 1.8, 0.20, 0.19, 0.20, 0.9, true)
+    add_box(mut b, 0.0, 0.0,  WORLD_HALF, WORLD_HALF * 2.0, 6.0, 1.8, 0.20, 0.19, 0.20, 0.9, true)
+    add_box(mut b, -WORLD_HALF, 0.0, 0.0, 1.8, 6.0, WORLD_HALF * 2.0, 0.20, 0.19, 0.20, 0.9, true)
+    add_box(mut b,  WORLD_HALF, 0.0, 0.0, 1.8, 6.0, WORLD_HALF * 2.0, 0.20, 0.19, 0.20, 0.9, true)
+
+    // --- 3D Pine & Autumn Trees ---
+    t.push(Tree3D { x: -24.0, z: -42.0, scale: 1.2, kind: 0u8 })
+    t.push(Tree3D { x:  24.0, z: -42.0, scale: 1.15, kind: 1u8 })
+    t.push(Tree3D { x: -42.0, z:  -1.0, scale: 1.25, kind: 0u8 })
+    t.push(Tree3D { x:  42.0, z:   1.0, scale: 1.1, kind: 0u8 })
+    t.push(Tree3D { x: -24.0, z:  42.0, scale: 1.3, kind: 1u8 })
+    t.push(Tree3D { x:  24.0, z:  42.0, scale: 1.2, kind: 0u8 })
+    t.push(Tree3D { x: -86.0, z: -18.0, scale: 1.45, kind: 0u8 })
+    t.push(Tree3D { x:  86.0, z:  18.0, scale: 1.35, kind: 1u8 })
+    t.push(Tree3D { x: -86.0, z:  86.0, scale: 1.5, kind: 0u8 })
+    t.push(Tree3D { x:  86.0, z:  86.0, scale: 1.4, kind: 1u8 })
+    t.push(Tree3D { x:  86.0, z: -86.0, scale: 1.4, kind: 0u8 })
+    t.push(Tree3D { x: -86.0, z: -86.0, scale: 1.5, kind: 1u8 })
+
+    // --- Starter 3D Loot, Street Weapons & Interior Safe House Loot! ---
+    p.push(Pickup3D { x:   3.6, y: 0.7, z:   2.5, kind: .WeaponBazooka, life: 999.0 })
+    p.push(Pickup3D { x:  -3.6, y: 0.7, z:   2.5, kind: .WeaponGrenade, life: 999.0 })
+    p.push(Pickup3D { x:   4.5, y: 0.7, z:  -4.5, kind: .WeaponShotgun, life: 999.0 })
+    p.push(Pickup3D { x:  -5.0, y: 0.7, z:  -4.0, kind: .Armor, life: 999.0 })
+    // Inside enterable Ashwood Safe House Clinic (-18, 18)
+    p.push(Pickup3D { x: -18.0, y: 0.8, z:  18.0, kind: .Medkit, life: 999.0 })
+    p.push(Pickup3D { x: -20.5, y: 0.8, z:  16.5, kind: .Armor, life: 999.0 })
+    p.push(Pickup3D { x: -15.5, y: 0.8, z:  19.5, kind: .Ammo, life: 999.0 })
+    // Inside enterable Supply Garage Bay (18, -18)
+    p.push(Pickup3D { x:  18.0, y: 0.8, z: -18.0, kind: .WeaponBazooka, life: 999.0 })
+    p.push(Pickup3D { x:  20.5, y: 0.8, z: -16.5, kind: .WeaponGrenade, life: 999.0 })
+    p.push(Pickup3D { x:  15.5, y: 0.8, z: -19.5, kind: .Ammo, life: 999.0 })
+    // Street supplies
+    p.push(Pickup3D { x:   0.0, y: 0.7, z: -26.0, kind: .Ammo, life: 999.0 })
+    p.push(Pickup3D { x: -10.0, y: 0.7, z: -14.0, kind: .WeaponGrenade, life: 999.0 })
+    p.push(Pickup3D { x:  70.0, y: 0.7, z:   0.0, kind: .Medkit, life: 999.0 })
+    p.push(Pickup3D { x: -70.0, y: 0.7, z:   0.0, kind: .Armor, life: 999.0 })
+
+    (move b, move props, move vehs, move t, move p)
+}
+
+pub fn new_game_3d() -> Game3D {
+    let (boxes, props, vehicles, trees, pickups) = build_ashwood_3d_world()
+    Game3D {
+        boxes: move boxes,
+        props: move props,
+        vehicles: move vehicles,
+        trees: move trees,
+        pickups: move pickups,
+        rng: 0x51a7f3c9d2e1b845u64,
+    }
+}

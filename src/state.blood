@@ -1,0 +1,477 @@
+namespace ashwood3d
+
+// ---------------------------------------------------------------------------
+// FFI C-layout structs (must match native/ashwood_native.h byte-for-byte!)
+// ---------------------------------------------------------------------------
+
+@repr(C)
+@derive(Copy)
+pub struct AshwoodInput {
+    pub mouse_dx: f32 = 0.0
+    pub mouse_dy: f32 = 0.0
+    pub mouse_x: f32 = 640.0
+    pub mouse_y: f32 = 360.0
+    pub keys_down: u32 = 0u32
+    pub keys_pressed: u32 = 0u32
+    pub mouse_down: u32 = 0u32
+    pub mouse_pressed: u32 = 0u32
+    pub width: u32 = 1280u32
+    pub height: u32 = 720u32
+    pub flags: u32 = 0u32
+    pub _pad: u32 = 0u32
+}
+
+@repr(C)
+pub struct AshwoodFrameCB {
+    pub view_proj: [f32; 16] = [0.0; 16]
+    pub cam_pos: [f32; 4] = [0.0; 4]
+    pub sun_dir: [f32; 4] = [0.0; 4]
+    pub sun_color: [f32; 4] = [0.0; 4]
+    pub fog_color: [f32; 4] = [0.0; 4]
+    pub flash_pos: [f32; 4] = [0.0; 4]
+    pub flash_col: [f32; 4] = [0.0; 4]
+    pub viewport: [f32; 4] = [0.0; 4]
+}
+
+@repr(C)
+pub struct AshwoodInstance {
+    pub model: [f32; 16] = [0.0; 16]
+    pub color: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
+    pub params: [f32; 4] = [0.6, 0.0, 0.0, 0.0] // x=roughness, y=emissive, z=mesh_id, w=flags
+}
+
+@repr(C)
+@derive(Copy)
+pub struct AshwoodUIQuad {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub u0: f32 = 0.0
+    pub v0: f32 = 0.0
+    pub u1: f32 = 0.0
+    pub v1: f32 = 0.0
+    pub rgba: u32 = 0xffffffffu32
+    pub textured: u32 = 0u32
+    pub _p0: u32 = 0u32
+    pub _p1: u32 = 0u32
+}
+
+@repr(C)
+pub struct AshwoodModelDraw {
+    pub model: [f32; 16] = [0.0; 16]
+    pub tint: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
+    pub model_id: u32 = 0u32
+    pub anim_clip: u32 = 0u32
+    pub anim_time: f32 = 0.0
+    pub flags: u32 = 1u32
+}
+
+// Real CC0 GLB Model IDs (match native/ashwood_native.h)
+pub const MOD_HERO: u32        = 0u32
+pub const MOD_WALKER: u32      = 1u32
+pub const MOD_RUNNER: u32      = 2u32
+pub const MOD_BRUTE: u32       = 3u32
+pub const MOD_POLICE_CAR: u32  = 4u32
+pub const MOD_SEDAN: u32       = 5u32
+pub const MOD_FIRE_TRUCK: u32  = 6u32
+pub const MOD_HEAVY_TRUCK: u32 = 7u32
+pub const MOD_BARREL: u32      = 8u32
+pub const MOD_CRATE: u32       = 9u32
+pub const MOD_HOSPITAL: u32    = 10u32
+pub const MOD_GAS_STATION: u32 = 11u32
+pub const MOD_MARKET: u32      = 12u32
+pub const MOD_CORNER_SHOP: u32 = 13u32
+pub const MOD_TOWER: u32       = 14u32
+pub const MOD_BANK: u32        = 15u32
+pub const MOD_HOTEL: u32       = 16u32
+pub const MOD_TOWN_HALL: u32   = 17u32
+pub const MOD_SCHOOL: u32      = 18u32
+pub const MOD_GARAGE: u32      = 19u32
+pub const MOD_HOUSE_LARGE: u32 = 20u32
+pub const MOD_HOUSE: u32       = 21u32
+pub const MOD_STREETLAMP: u32  = 22u32
+pub const MOD_BENCH: u32       = 23u32
+
+@derive(Copy)
+pub struct Prop3D {
+    pub model_id: u32
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub yaw: f32
+    pub height: f32
+}
+
+// Key bitmasks (match ashwood_native.h)
+pub const KEY_W: u32     = 1u32 << 0u32
+pub const KEY_A: u32     = 1u32 << 1u32
+pub const KEY_S: u32     = 1u32 << 2u32
+pub const KEY_D: u32     = 1u32 << 3u32
+pub const KEY_SHIFT: u32 = 1u32 << 4u32
+pub const KEY_CTRL: u32  = 1u32 << 5u32
+pub const KEY_SPACE: u32 = 1u32 << 6u32
+pub const KEY_R: u32     = 1u32 << 7u32
+pub const KEY_E: u32     = 1u32 << 8u32
+pub const KEY_F: u32     = 1u32 << 9u32
+pub const KEY_G: u32     = 1u32 << 10u32
+pub const KEY_Q: u32     = 1u32 << 11u32
+pub const KEY_M: u32     = 1u32 << 12u32
+pub const KEY_P: u32     = 1u32 << 13u32
+pub const KEY_ESC: u32   = 1u32 << 14u32
+pub const KEY_ENTER: u32 = 1u32 << 15u32
+pub const KEY_1: u32     = 1u32 << 16u32
+pub const KEY_2: u32     = 1u32 << 17u32
+pub const KEY_3: u32     = 1u32 << 18u32
+pub const KEY_4: u32     = 1u32 << 19u32
+pub const KEY_F3: u32    = 1u32 << 20u32
+pub const KEY_TAB: u32   = 1u32 << 21u32
+pub const KEY_J: u32     = 1u32 << 22u32
+pub const KEY_K: u32     = 1u32 << 23u32
+pub const KEY_LEFT: u32  = 1u32 << 24u32
+pub const KEY_RIGHT: u32 = 1u32 << 25u32
+pub const KEY_UP: u32    = 1u32 << 26u32
+pub const KEY_DOWN: u32  = 1u32 << 27u32
+pub const KEY_T: u32     = 1u32 << 28u32
+pub const KEY_F12: u32   = 1u32 << 29u32
+pub const KEY_5: u32     = 1u32 << 30u32
+pub const KEY_6: u32     = 1u32 << 31u32
+
+// Built-in GPU mesh IDs
+pub const MESH_BOX: f32      = 0.0
+pub const MESH_CYLINDER: f32 = 1.0
+pub const MESH_SPHERE: f32   = 2.0
+pub const MESH_CONE: f32     = 3.0
+pub const MESH_PLANE: f32    = 4.0
+
+// Audio SFX IDs
+pub const SFX_PISTOL: u32      = 0u32
+pub const SFX_SHOTGUN: u32     = 1u32
+pub const SFX_SMG: u32         = 2u32
+pub const SFX_RIFLE: u32       = 3u32
+pub const SFX_MELEE: u32       = 4u32
+pub const SFX_ZOMBIE_HIT: u32  = 5u32
+pub const SFX_ZOMBIE_KILL: u32 = 6u32
+pub const SFX_PLAYER_HURT: u32 = 7u32
+pub const SFX_DASH: u32        = 8u32
+pub const SFX_RELOAD: u32      = 9u32
+pub const SFX_PICKUP: u32      = 10u32
+pub const SFX_WAVE_CLEAR: u32  = 11u32
+pub const SFX_HEADSHOT: u32    = 12u32
+pub const SFX_STEP: u32        = 13u32
+pub const SFX_GROAN: u32       = 14u32
+pub const SFX_EXPLOSION: u32   = 15u32
+pub const SFX_GRENADE_PIN: u32 = 16u32
+pub const SFX_ZOMBIE_ROAR: u32 = 17u32
+pub const SFX_ZOMBIE_BITE: u32 = 18u32
+pub const SFX_KICK: u32        = 19u32
+pub const SFX_WEAPON_SWAP: u32  = 20u32
+pub const SFX_SIREN: u32        = 21u32
+pub const SFX_EMPTY_CLICK: u32  = 22u32
+pub const SFX_MAG_OUT: u32      = 23u32
+pub const SFX_MAG_IN: u32       = 24u32
+pub const SFX_RELOAD_DONE: u32  = 25u32
+pub const SFX_SHELL_CLINK: u32  = 26u32
+pub const SFX_IMPACT_STONE: u32 = 27u32
+pub const SFX_LAND_THUD: u32    = 28u32
+pub const SFX_HEAL: u32         = 29u32
+pub const SFX_ARMOR_HIT: u32    = 30u32
+pub const SFX_HEARTBEAT: u32    = 31u32
+pub const SFX_PLAYER_DEATH: u32 = 32u32
+pub const SFX_RUNNER_SCREE: u32 = 33u32
+pub const SFX_BRUTE_STOMP: u32  = 34u32
+pub const SFX_ZOMBIE_ALERT: u32 = 35u32
+pub const SFX_DIST_BOOM: u32    = 36u32
+pub const SFX_CAR_HUM: u32      = 37u32
+
+// World bounds (metres: 290m x 290m expansive Ashwood Town open world!)
+pub const WORLD_HALF: f32 = 145.0
+pub const PLAYER_RADIUS: f32 = 0.45
+pub const MAX_ZOMBIES: u64 = 40u64
+pub const MAX_PARTICLES: u64 = 160u64
+pub const MAX_TRACERS: u64 = 32u64
+pub const MAX_PICKUPS: u64 = 36u64
+
+@derive(Copy, Eq)
+pub enum Phase {
+    Title
+    Playing
+    Paused
+    WaveClear
+    GameOver
+}
+
+@derive(Copy, Eq)
+pub enum WeaponKind {
+    Pistol
+    Shotgun
+    Smg
+    Rifle
+    Bazooka
+    Grenade
+}
+
+@derive(Copy, Eq)
+pub enum ZombieKind {
+    Walker
+    Runner
+    Brute
+    Boss
+}
+
+@derive(Copy, Eq)
+pub enum PickupKind {
+    Medkit
+    Armor
+    Ammo
+    WeaponBazooka
+    WeaponGrenade
+    WeaponShotgun
+}
+
+// Solid 3D axis-aligned collider box (buildings, walls, cars, crates, interior pillars)
+@derive(Copy)
+pub struct Box3D {
+    pub cx: f32
+    pub cy: f32 // bottom Y! (0.0 = ground)
+    pub cz: f32
+    pub sx: f32
+    pub sy: f32
+    pub sz: f32
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    pub rough: f32 = 0.78
+    pub mesh: f32 = 0.0
+    pub collide: bool = true
+    pub is_emissive: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Vehicle3D {
+    pub model_id: u32
+    pub x: f32
+    pub z: f32
+    pub yaw: f32
+    pub speed: f32 = 0.0
+    pub height: f32
+    pub radius: f32
+}
+
+pub fn vehicle_label(model_id: u32) -> str {
+    if model_id == MOD_POLICE_CAR { "POLICE CAR" }
+    else if model_id == MOD_FIRE_TRUCK { "FIRE TRUCK" }
+    else if model_id == MOD_HEAVY_TRUCK { "HEAVY TRUCK" }
+    else { "SEDAN" }
+}
+
+@derive(Copy)
+pub struct Tree3D {
+    pub x: f32
+    pub z: f32
+    pub scale: f32
+    pub kind: u8 // 0=pine, 1=dead/autumn
+}
+
+@derive(Copy)
+pub struct Pickup3D {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub kind: PickupKind
+    pub life: f32
+    pub dead: bool = false
+}
+
+@derive(Copy)
+pub struct Zombie3D {
+    pub id: u64
+    pub kind: ZombieKind
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub yaw: f32
+    pub radius: f32
+    pub height: f32
+    pub hp: f32
+    pub max_hp: f32
+    pub speed: f32
+    pub damage: f32
+    pub attack_cd: f32
+    pub hit_flash: f32
+    pub stagger_t: f32
+    pub anim_t: f32
+    pub death_t: f32 = 0.0
+    pub dying: bool = false
+    pub dead: bool = false
+}
+
+@derive(Copy)
+pub struct Tracer3D {
+    pub ax: f32
+    pub ay: f32
+    pub az: f32
+    pub bx: f32
+    pub by: f32
+    pub bz: f32
+    pub life: f32
+    pub dead: bool = false
+}
+
+@derive(Copy)
+pub struct Particle3D {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub vx: f32
+    pub vy: f32
+    pub vz: f32
+    pub size: f32
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    pub life: f32
+    pub max_life: f32
+    pub dead: bool = false
+}
+
+@derive(Copy)
+pub struct Player3D {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 8.0
+    pub vy: f32 = 0.0
+    pub grounded: bool = true
+    pub yaw: f32 = 0.0      // camera & facing yaw (radians, 0 = looking -Z)
+    pub pitch: f32 = -0.14  // camera pitch (clamped [-1.15, 0.95])
+    pub crouch: bool = false
+    pub sprinting: bool = false
+    pub moving: bool = false
+    pub anim_t: f32 = 0.0
+    pub step_t: f32 = 0.0
+
+    pub hp: f32 = 100.0
+    pub max_hp: f32 = 100.0
+    pub armor: f32 = 50.0
+    pub max_armor: f32 = 100.0
+    pub stamina: f32 = 100.0
+    pub invuln: f32 = 0.0
+    pub hit_flash: f32 = 0.0
+
+    pub dash_t: f32 = 0.0
+    pub dash_cd: f32 = 0.0
+    pub dash_x: f32 = 0.0
+    pub dash_z: f32 = -1.0
+
+    pub weapon: WeaponKind = .Rifle
+    pub fire_cd: f32 = 0.0
+    pub reload_t: f32 = 0.0
+    pub muzzle_t: f32 = 0.0
+    pub recoil: f32 = 0.0
+    pub melee_t: f32 = 0.0
+    pub melee_cd: f32 = 0.0
+    pub ads: bool = false
+
+    pub pistol_mag: u32 = 12u32
+    pub shotgun_mag: u32 = 6u32
+    pub smg_mag: u32 = 30u32
+    pub rifle_mag: u32 = 28u32
+    pub bazooka_mag: u32 = 1u32
+    pub grenades: u32 = 5u32
+    pub shotgun_res: u32 = 30u32
+    pub smg_res: u32 = 150u32
+    pub rifle_res: u32 = 140u32
+    pub bazooka_res: u32 = 6u32
+    pub melee_step: u8 = 0u8
+}
+
+pub struct Game3D {
+    pub phase: Phase = .Title
+    pub player: Player3D = Player3D {}
+    pub boxes: Vec<Box3D> = []
+    pub props: Vec<Prop3D> = []
+    pub vehicles: Vec<Vehicle3D> = []
+    pub trees: Vec<Tree3D> = []
+    pub zombies: Vec<Zombie3D> = []
+    pub tracers: Vec<Tracer3D> = []
+    pub particles: Vec<Particle3D> = []
+    pub pickups: Vec<Pickup3D> = []
+
+    pub in_vehicle: u64 = 999999u64
+    pub near_vehicle: u64 = 999999u64
+    pub map_open: bool = false
+    pub ping_active: bool = false
+    pub ping_x: f32 = 0.0
+    pub ping_z: f32 = 0.0
+    pub mission_stage: u32 = 0u32
+    pub entered_clinic: bool = false
+    pub drove_car: bool = false
+    pub mission_banner_t: f32 = 0.0
+
+    pub cam_eye: Vec3 = v3(0.0, 4.0, 18.0)
+    pub cam_target: Vec3 = v3(0.0, 1.8, 0.0)
+    pub cam_fwd: Vec3 = v3(0.0, 0.0, -1.0)
+    pub cam_dist_smooth: f32 = 5.4
+
+    pub wave: u32 = 1u32
+    pub to_spawn: u32 = 0u32
+    pub spawn_t: f32 = 0.0
+    pub clear_t: f32 = 0.0
+    pub next_id: u64 = 1u64
+
+    pub score: u64 = 0u64
+    pub best_score: u64 = 0u64
+    pub kills: u32 = 0u32
+    pub headshots: u32 = 0u32
+    pub hitmarker_t: f32 = 0.0
+    pub hitmarker_hs: bool = false
+
+    pub time_s: f32 = 0.0
+    pub shake_t: f32 = 0.0
+    pub shake_mag: f32 = 0.0
+    pub win_w: u32 = 1280u32
+    pub win_h: u32 = 720u32
+    pub fps: f32 = 60.0
+    pub draw_calls: u32 = 0u32
+    pub inst_count: u32 = 0u32
+    pub model_count: u32 = 0u32
+    pub loaded_models: u32 = 0u32
+    pub show_debug: bool = false
+    pub touchpad_mode: bool = false
+    pub muted: bool = false
+    pub groan_t: f32 = 4.0
+    pub rng: u64 = 0x51a7f3c9d2e1b845u64
+}
+
+pub fn weapon_name(w: WeaponKind) -> str {
+    match w {
+        .Pistol => "PISTOL 9MM"
+        .Shotgun => "SHOTGUN 12G"
+        .Smg => "SMG MP5"
+        .Rifle => "AK-47 RIFLE"
+        .Bazooka => "BAZOOKA RPG"
+        .Grenade => "FRAG GRENADE"
+    }
+}
+
+pub fn weapon_cap(w: WeaponKind) -> u32 {
+    match w {
+        .Pistol => 12u32
+        .Shotgun => 6u32
+        .Smg => 30u32
+        .Rifle => 28u32
+        .Bazooka => 1u32
+        .Grenade => 1u32
+    }
+}
+
+pub fn current_mag(p: Player3D) -> u32 {
+    match p.weapon {
+        .Pistol => p.pistol_mag
+        .Shotgun => p.shotgun_mag
+        .Smg => p.smg_mag
+        .Rifle => p.rifle_mag
+        .Bazooka => p.bazooka_mag
+        .Grenade => p.grenades
+    }
+}

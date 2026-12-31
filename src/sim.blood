@@ -1,0 +1,1002 @@
+namespace ashwood3d
+
+// Audio extern service (resolved cleanly in main; tests use stub layer!)
+pub extern service AudioOut {
+    pub fn ashwood_sfx_init() -> i32 = "ashwood_sfx_init"
+    pub fn ashwood_sfx_shutdown() = "ashwood_sfx_shutdown"
+    pub fn ashwood_sfx_play(id: u32, gain: f32, pan: f32) = "ashwood_sfx_play"
+    pub fn ashwood_sfx_set_muted(muted: u32) = "ashwood_sfx_set_muted"
+}
+
+fn sfx(id: u32, gain: f32, pan: f32) needs { AudioOut } {
+    AudioOut.ashwood_sfx_play(id, gain, pan)
+}
+
+fn spatial_sfx(g: Game3D, id: u32, wx: f32, wz: f32, base_gain: f32) needs { AudioOut } {
+    let dx: f32 = wx - g.player.x
+    let dz: f32 = wz - g.player.z
+    let dist: f32 = sqrt_f32(dx * dx + dz * dz)
+    let att: f32 = clamp_f32(1.0 - dist / 55.0, 0.0, 1.0)
+    if att <= 0.02 { return }
+    let rx: f32 = cos_f32(g.player.yaw)
+    let rz: f32 = -sin_f32(g.player.yaw)
+    let pan: f32 = if dist > 0.5 { clamp_f32((dx * rx + dz * rz) / dist, -1.0, 1.0) } else { 0.0 }
+    AudioOut.ashwood_sfx_play(id, base_gain * att, pan)
+}
+
+// ---------------------------------------------------------------------------
+// 3D Physics & Collision
+// ---------------------------------------------------------------------------
+
+pub fn resolve_capsule_boxes(mut x: f32, y: f32, mut z: f32, r: f32, h: f32, boxes: [Box3D]) {
+    let i: u64 = 0u64
+    while i < boxes.len() {
+        let bx: Box3D = boxes[i]
+        if bx.collide {
+            // Vertical overlap check (lets player walk UNDER roofs and inside the Clinic!)
+            if y < bx.cy + bx.sy && y + h > bx.cy {
+                let min_x: f32 = bx.cx - bx.sx * 0.5
+                let max_x: f32 = bx.cx + bx.sx * 0.5
+                let min_z: f32 = bx.cz - bx.sz * 0.5
+                let max_z: f32 = bx.cz + bx.sz * 0.5
+                let cx: f32 = clamp_f32(x, min_x, max_x)
+                let cz: f32 = clamp_f32(z, min_z, max_z)
+                let dx: f32 = x - cx
+                let dz: f32 = z - cz
+                let d2: f32 = dx * dx + dz * dz
+                if d2 < r * r {
+                    if d2 > 0.00001 {
+                        let d: f32 = sqrt_f32(d2)
+                        let push: f32 = r - d
+                        x += (dx / d) * push
+                        z += (dz / d) * push
+                    } else {
+                        let dl: f32 = x - min_x
+                        let dr: f32 = max_x - x
+                        let dt: f32 = z - min_z
+                        let db: f32 = max_z - z
+                        let m: f32 = min_f32(min_f32(dl, dr), min_f32(dt, db))
+                        if m == dl { x = min_x - r }
+                        else if m == dr { x = max_x + r }
+                        else if m == dt { z = min_z - r }
+                        else { z = max_z + r }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    x = clamp_f32(x, -WORLD_HALF + 1.5, WORLD_HALF - 1.5)
+    z = clamp_f32(z, -WORLD_HALF + 1.5, WORLD_HALF - 1.5)
+}
+
+pub fn raycast_world_boxes(ro: Vec3, rd: Vec3, max_t: f32, boxes: [Box3D]) -> f32 {
+    let best: f32 = max_t
+    let i: u64 = 0u64
+    while i < boxes.len() {
+        let bx: Box3D = boxes[i]
+        if bx.collide {
+            let bmin: Vec3 = v3(bx.cx - bx.sx * 0.5, bx.cy, bx.cz - bx.sz * 0.5)
+            let bmax: Vec3 = v3(bx.cx + bx.sx * 0.5, bx.cy + bx.sy, bx.cz + bx.sz * 0.5)
+            let t: f32 = ray_aabb(ro, rd, bmin, bmax)
+            if t >= 0.0 && t < best {
+                best = t
+            }
+        }
+        i += 1u64
+    }
+    // Ground plane y = 0
+    if rd.y < -0.0001 {
+        let tg: f32 = -ro.y / rd.y
+        if tg >= 0.0 && tg < best { best = tg }
+    }
+    best
+}
+
+pub fn spawn_particles_3d(mut g: Game3D, x: f32, y: f32, z: f32, count: u32, r: f32, gr: f32, b: f32, speed: f32, sz: f32, life: f32) {
+    let i: u32 = 0u32
+    while i < count {
+        if g.particles.len() >= MAX_PARTICLES { return }
+        let a: f32 = rng_range(mut g.rng, 0.0, TAU)
+        let sp: f32 = rng_range(mut g.rng, speed * 0.35, speed)
+        let vy: f32 = rng_range(mut g.rng, 0.8, speed * 0.75)
+        let lf: f32 = rng_range(mut g.rng, life * 0.5, life)
+        g.particles.push(Particle3D {
+            x, y, z,
+            vx: cos_f32(a) * sp, vy, vz: sin_f32(a) * sp,
+            size: sz, r, g: gr, b, life: lf, max_life: lf,
+        })
+        i += 1u32
+    }
+}
+
+pub fn spawn_zombie(mut g: Game3D, kind: ZombieKind, x: f32, z: f32) {
+    let id: u64 = g.next_id
+    g.next_id += 1u64
+    let wm: f32 = 1.0 + (g.wave.to_f32() - 1.0) * 0.14
+    let zobj: Zombie3D = match kind {
+        .Walker => Zombie3D {
+            id, kind, x, y: 0.0, z, yaw: 0.0,
+            radius: 0.45, height: 1.82,
+            hp: 65.0 * wm, max_hp: 65.0 * wm,
+            speed: 2.3 + rng_range(mut g.rng, 0.0, 0.6), damage: 12.0,
+            attack_cd: 0.0, hit_flash: 0.0, stagger_t: 0.0, anim_t: rng_range(mut g.rng, 0.0, TAU),
+        }
+        .Runner => Zombie3D {
+            id, kind, x, y: 0.0, z, yaw: 0.0,
+            radius: 0.40, height: 1.75,
+            hp: 42.0 * wm, max_hp: 42.0 * wm,
+            speed: 5.4 + rng_range(mut g.rng, 0.0, 0.8), damage: 10.0,
+            attack_cd: 0.0, hit_flash: 0.0, stagger_t: 0.0, anim_t: rng_range(mut g.rng, 0.0, TAU),
+        }
+        .Brute => Zombie3D {
+            id, kind, x, y: 0.0, z, yaw: 0.0,
+            radius: 0.72, height: 2.40,
+            hp: 210.0 * wm, max_hp: 210.0 * wm,
+            speed: 2.7, damage: 26.0,
+            attack_cd: 0.0, hit_flash: 0.0, stagger_t: 0.0, anim_t: rng_range(mut g.rng, 0.0, TAU),
+        }
+        .Boss => Zombie3D {
+            id, kind, x, y: 0.0, z, yaw: 0.0,
+            radius: 1.05, height: 3.30,
+            hp: 820.0 * wm, max_hp: 820.0 * wm,
+            speed: 3.1, damage: 34.0,
+            attack_cd: 0.5, hit_flash: 0.0, stagger_t: 0.0, anim_t: 0.0,
+        }
+    }
+    g.zombies.push(zobj)
+}
+
+pub fn start_wave(mut g: Game3D, w: u32) needs { AudioOut } {
+    g.wave = w
+    g.to_spawn = 6u32 + w * 4u32
+    g.spawn_t = 0.4
+    g.phase = .Playing
+    sfx(SFX_SIREN, 0.48, 0.0)
+    if w % 3u32 == 0u32 && g.zombies.len() < MAX_ZOMBIES {
+        let bx: f32 = clamp_f32(g.player.x + 26.0, -70.0, 70.0)
+        let bz: f32 = clamp_f32(g.player.z - 22.0, -70.0, 70.0)
+        spawn_zombie(mut g, .Boss, bx, bz)
+        spatial_sfx(g, SFX_ZOMBIE_ROAR, bx, bz, 0.95)
+    }
+}
+
+pub fn start_new_run(mut g: Game3D) needs { AudioOut } {
+    let best: u64 = g.best_score
+    let w: u32 = g.win_w
+    let h: u32 = g.win_h
+    let lm: u32 = g.loaded_models
+    let muted: bool = g.muted
+    let tp: bool = g.touchpad_mode
+    let dbg: bool = g.show_debug
+    let (boxes, props, vehicles, trees, pickups) = build_ashwood_3d_world()
+    g = Game3D {
+        boxes: move boxes, props: move props, vehicles: move vehicles, trees: move trees, pickups: move pickups,
+        best_score: best, win_w: w, win_h: h, loaded_models: lm, muted, touchpad_mode: tp, show_debug: dbg,
+        rng: rng_next(mut g.rng),
+    }
+    start_wave(mut g, 1u32)
+    // Spawn 3 immediate zombies down the road so the player sees action right away!
+    spawn_zombie(mut g, .Walker, -4.0, -16.0)
+    spawn_zombie(mut g, .Runner,  5.0, -22.0)
+    spawn_zombie(mut g, .Brute,   0.0, -30.0)
+}
+
+pub fn start_reload(mut g: Game3D) needs { AudioOut } {
+    if g.player.reload_t > 0.0 { return }
+    if current_mag(g.player) >= weapon_cap(g.player.weapon) { return }
+    let ok: bool = match g.player.weapon {
+        .Pistol => true
+        .Shotgun => g.player.shotgun_res > 0u32
+        .Smg => g.player.smg_res > 0u32
+        .Rifle => g.player.rifle_res > 0u32
+        .Bazooka => g.player.bazooka_res > 0u32
+        .Grenade => false
+    }
+    if ok {
+        g.player.reload_t = match g.player.weapon {
+            .Pistol => 0.85, .Shotgun => 1.25, .Smg => 1.05, .Rifle => 1.15, .Bazooka => 1.55, .Grenade => 0.0
+        }
+        sfx(SFX_RELOAD, 0.72, 0.0)
+    }
+}
+
+pub fn finish_reload(mut g: Game3D) {
+    match g.player.weapon {
+        .Pistol => g.player.pistol_mag = weapon_cap(.Pistol)
+        .Shotgun => {
+            let n: u32 = min_u32(weapon_cap(.Shotgun) - g.player.shotgun_mag, g.player.shotgun_res)
+            g.player.shotgun_mag += n; g.player.shotgun_res -= n
+        }
+        .Smg => {
+            let n: u32 = min_u32(weapon_cap(.Smg) - g.player.smg_mag, g.player.smg_res)
+            g.player.smg_mag += n; g.player.smg_res -= n
+        }
+        .Rifle => {
+            let n: u32 = min_u32(weapon_cap(.Rifle) - g.player.rifle_mag, g.player.rifle_res)
+            g.player.rifle_mag += n; g.player.rifle_res -= n
+        }
+        .Bazooka => {
+            if g.player.bazooka_res > 0u32 { g.player.bazooka_mag = 1u32; g.player.bazooka_res -= 1u32 }
+        }
+        .Grenade => {}
+    }
+}
+
+fn min_u32(a: u32, b: u32) -> u32 { if a < b { a } else { b } }
+
+// Apply damage to a zombie (handles headshots, death fall, loot drop, score)
+pub fn damage_zombie(mut g: Game3D, idx: u64, dmg: f32, is_hs: bool, hit_pos: Vec3) needs { AudioOut } {
+    if idx >= g.zombies.len() { return }
+    let z: Zombie3D = g.zombies[idx]
+    if z.dying || z.dead { return }
+    z.hp -= dmg
+    z.hit_flash = 0.11
+    z.stagger_t = if is_hs { 0.18 } else { 0.07 }
+    g.hitmarker_t = 0.16
+    g.hitmarker_hs = is_hs
+    spawn_particles_3d(mut g, hit_pos.x, hit_pos.y, hit_pos.z, if is_hs { 9u32 } else { 5u32 }, 0.72, 0.06, 0.06, 4.2, 0.10, 0.35)
+
+    if z.hp <= 0.0 {
+        z.hp = 0.0
+        z.dying = true
+        z.death_t = 1.4
+        g.kills += 1u32
+        if is_hs { g.headshots += 1u32 }
+        let pts: u64 = match z.kind { .Walker => 100u64, .Runner => 150u64, .Brute => 380u64, .Boss => 1500u64 }
+        g.score += if is_hs { pts * 2u64 } else { pts }
+        if g.score > g.best_score { g.best_score = g.score }
+        spatial_sfx(g, SFX_ZOMBIE_KILL, z.x, z.z, 0.85)
+        if g.pickups.len() < MAX_PICKUPS {
+            let roll: f32 = rng_f32(mut g.rng)
+            if roll < 0.16 {
+                g.pickups.push(Pickup3D { x: z.x, y: 0.7, z: z.z, kind: .Medkit, life: 22.0 })
+            } else if roll < 0.32 {
+                g.pickups.push(Pickup3D { x: z.x, y: 0.7, z: z.z, kind: .Armor, life: 22.0 })
+            } else if roll < 0.56 {
+                g.pickups.push(Pickup3D { x: z.x, y: 0.7, z: z.z, kind: .Ammo, life: 22.0 })
+            }
+        }
+    } else if is_hs {
+        sfx(SFX_HEADSHOT, 0.82, 0.0)
+    } else {
+        spatial_sfx(g, SFX_ZOMBIE_HIT, z.x, z.z, 0.65)
+    }
+    g.zombies[idx] = z
+}
+
+// Explosive blast (used by Bazooka RPG & Frag Grenades!)
+pub fn explode_at(mut g: Game3D, ex: f32, ey: f32, ez: f32, radius: f32, max_dmg: f32) needs { AudioOut } {
+    g.shake_mag = 0.24
+    g.shake_t = 0.26
+    sfx(SFX_EXPLOSION, 1.0, 0.0)
+    spawn_particles_3d(mut g, ex, ey + 0.5, ez, 18u32, 1.0, 0.58, 0.14, 9.5, 0.36, 0.55)
+    spawn_particles_3d(mut g, ex, ey + 0.8, ez, 12u32, 0.32, 0.30, 0.28, 6.0, 0.45, 0.72)
+    let i: u64 = 0u64
+    while i < g.zombies.len() {
+        let z: Zombie3D = g.zombies[i]
+        if !z.dying && !z.dead {
+            let dx: f32 = z.x - ex
+            let dz: f32 = z.z - ez
+            let d: f32 = sqrt_f32(dx * dx + dz * dz)
+            if d <= radius + z.radius {
+                let falloff: f32 = clamp_f32(1.0 - d / (radius + z.radius), 0.30, 1.0)
+                // Knock zombies flying away from the blast!
+                if d > 0.05 {
+                    let push: f32 = 3.2 * falloff
+                    z.x += (dx / d) * push
+                    z.z += (dz / d) * push
+                    g.zombies[i] = z
+                }
+                damage_zombie(mut g, i, max_dmg * falloff, false, v3(z.x, z.y + 1.0, z.z))
+            }
+        }
+        i += 1u64
+    }
+}
+
+pub fn throw_grenade(mut g: Game3D) needs { AudioOut } {
+    if g.player.grenades == 0u32 || g.player.fire_cd > 0.0 { return }
+    g.player.grenades -= 1u32
+    g.player.fire_cd = 0.55
+    sfx(SFX_GRENADE_PIN, 0.80, 0.0)
+    let fx: f32 = -sin_f32(g.player.yaw)
+    let fz: f32 = -cos_f32(g.player.yaw)
+    let dist: f32 = 10.5
+    let tx: f32 = clamp_f32(g.player.x + fx * dist, -WORLD_HALF + 2.0, WORLD_HALF - 2.0)
+    let tz: f32 = clamp_f32(g.player.z + fz * dist, -WORLD_HALF + 2.0, WORLD_HALF - 2.0)
+    if g.tracers.len() < MAX_TRACERS {
+        g.tracers.push(Tracer3D { ax: g.player.x, ay: 1.4, az: g.player.z, bx: tx, by: 0.4, bz: tz, life: 0.16 })
+    }
+    explode_at(mut g, tx, 0.3, tz, 6.8, 175.0)
+}
+
+// Camera-to-muzzle raycast with generous hitboxes + close-range auto-punch
+pub fn fire_single_ray(mut g: Game3D, muzzle: Vec3, spread: f32, dmg: f32) needs { AudioOut } {
+    let sx: f32 = rng_range(mut g.rng, -spread, spread)
+    let sy: f32 = rng_range(mut g.rng, -spread, spread)
+    let rright: Vec3 = v3_norm(v3_cross(g.cam_fwd, v3(0.0, 1.0, 0.0)))
+    let rup: Vec3 = v3_cross(rright, g.cam_fwd)
+    let rd: Vec3 = v3_norm(v3_add(g.cam_fwd, v3_add(v3_mul(rright, sx), v3_mul(rup, sy))))
+
+    // Start ray from just in front of the camera so we never clip behind the player
+    let wall_t: f32 = raycast_world_boxes(g.cam_eye, rd, 140.0, g.boxes.view_of())
+    let best_t: f32 = wall_t
+    let hit_idx: u64 = 999999u64
+    let hit_hs: bool = false
+
+    let i: u64 = 0u64
+    while i < g.zombies.len() {
+        let z: Zombie3D = g.zombies[i]
+        if !z.dying && !z.dead {
+            let head_r: f32 = match z.kind { .Boss => 0.72, .Brute => 0.56, _ => 0.40 }
+            let head_c: Vec3 = v3(z.x, z.y + z.height - head_r * 0.65, z.z)
+            let th: f32 = ray_sphere(g.cam_eye, rd, head_c, head_r)
+            if th >= 0.0 && th < best_t {
+                best_t = th; hit_idx = i; hit_hs = true
+            } else {
+                let pad: f32 = 0.25 // generous hit feel for smooth Touchpad shooting
+                let bmin: Vec3 = v3(z.x - z.radius - pad, z.y - 0.1, z.z - z.radius - pad)
+                let bmax: Vec3 = v3(z.x + z.radius + pad, z.y + z.height + 0.15, z.z + z.radius + pad)
+                let tb: f32 = ray_aabb(g.cam_eye, rd, bmin, bmax)
+                if tb >= 0.0 && tb < best_t {
+                    best_t = tb; hit_idx = i; hit_hs = false
+                }
+            }
+        }
+        i += 1u64
+    }
+
+    let end_p: Vec3 = v3_add(g.cam_eye, v3_mul(rd, best_t))
+    if g.tracers.len() < MAX_TRACERS {
+        g.tracers.push(Tracer3D { ax: muzzle.x, ay: muzzle.y, az: muzzle.z, bx: end_p.x, by: end_p.y, bz: end_p.z, life: 0.085 })
+    }
+    if hit_idx < g.zombies.len() {
+        // Knock zombie back cleanly on every bullet hit!
+        let hz: Zombie3D = g.zombies[hit_idx]
+        let dx: f32 = hz.x - g.player.x
+        let dz: f32 = hz.z - g.player.z
+        let d: f32 = sqrt_f32(dx * dx + dz * dz)
+        if d > 0.05 {
+            hz.x += (dx / d) * 0.42
+            hz.z += (dz / d) * 0.42
+            g.zombies[hit_idx] = hz
+        }
+        damage_zombie(mut g, hit_idx, if hit_hs { dmg * 2.2 } else { dmg }, hit_hs, end_p)
+    } else if wall_t < 139.0 {
+        spawn_particles_3d(mut g, end_p.x, end_p.y, end_p.z, 3u32, 0.95, 0.82, 0.48, 3.0, 0.07, 0.22)
+        spatial_sfx(g, SFX_IMPACT_STONE, end_p.x, end_p.z, 0.35)
+    }
+}
+
+pub fn has_close_zombie(g: Game3D, range: f32) -> bool {
+    let i: u64 = 0u64
+    while i < g.zombies.len() {
+        let z: Zombie3D = g.zombies[i]
+        if !z.dying && !z.dead {
+            let dx: f32 = z.x - g.player.x
+            let dz: f32 = z.z - g.player.z
+            if dx * dx + dz * dz <= (range + z.radius) * (range + z.radius) {
+                return true
+            }
+        }
+        i += 1u64
+    }
+    false
+}
+
+pub fn try_fire(mut g: Game3D) needs { AudioOut } {
+    if g.player.fire_cd > 0.0 || g.player.reload_t > 0.0 { return }
+    // Auto-punch/kick if a zombie is right in your face!
+    if !(g.player.weapon is .Bazooka) && !(g.player.weapon is .Grenade) && has_close_zombie(g, 2.0) && g.player.melee_cd <= 0.0 {
+        try_melee(mut g)
+    }
+    if g.player.weapon is .Grenade { throw_grenade(mut g); return }
+    if current_mag(g.player) == 0u32 { start_reload(mut g); return }
+
+    let fwd_x: f32 = -sin_f32(g.player.yaw)
+    let fwd_z: f32 = -cos_f32(g.player.yaw)
+    let rgt_x: f32 = cos_f32(g.player.yaw)
+    let rgt_z: f32 = -sin_f32(g.player.yaw)
+    let h_off: f32 = if g.player.crouch { 0.95 } else { 1.38 }
+    let muzzle: Vec3 = v3(g.player.x + rgt_x * 0.44 + fwd_x * 0.85, g.player.y + h_off, g.player.z + rgt_z * 0.44 + fwd_z * 0.85)
+    let ads_mul: f32 = if g.player.ads { 0.35 } else { 1.0 }
+
+    match g.player.weapon {
+        .Pistol => {
+            g.player.pistol_mag -= 1u32; g.player.fire_cd = 0.20; g.player.recoil = 0.022
+            fire_single_ray(mut g, muzzle, 0.010 * ads_mul, 34.0)
+            sfx(SFX_PISTOL, 0.78, 0.0)
+        }
+        .Shotgun => {
+            g.player.shotgun_mag -= 1u32; g.player.fire_cd = 0.56; g.player.recoil = 0.055
+            let k: u32 = 0u32
+            while k < 7u32 { fire_single_ray(mut g, muzzle, 0.072 * ads_mul, 22.0); k += 1u32 }
+            sfx(SFX_SHOTGUN, 0.92, 0.0)
+            g.shake_mag = 0.08; g.shake_t = 0.12
+        }
+        .Smg => {
+            g.player.smg_mag -= 1u32; g.player.fire_cd = 0.075; g.player.recoil = 0.014
+            fire_single_ray(mut g, muzzle, 0.024 * ads_mul, 22.0)
+            sfx(SFX_SMG, 0.68, 0.0)
+        }
+        .Rifle => {
+            g.player.rifle_mag -= 1u32; g.player.fire_cd = 0.11; g.player.recoil = 0.020
+            fire_single_ray(mut g, muzzle, 0.014 * ads_mul, 38.0)
+            sfx(SFX_RIFLE, 0.82, 0.0)
+        }
+        .Bazooka => {
+            g.player.bazooka_mag -= 1u32; g.player.fire_cd = 0.85; g.player.recoil = 0.12
+            let wall_t: f32 = raycast_world_boxes(g.cam_eye, g.cam_fwd, 65.0, g.boxes.view_of())
+            let ep: Vec3 = v3_add(g.cam_eye, v3_mul(g.cam_fwd, wall_t))
+            if g.tracers.len() < MAX_TRACERS {
+                g.tracers.push(Tracer3D { ax: muzzle.x, ay: muzzle.y, az: muzzle.z, bx: ep.x, by: ep.y, bz: ep.z, life: 0.22 })
+            }
+            explode_at(mut g, ep.x, ep.y, ep.z, 8.2, 260.0)
+        }
+        .Grenade => {}
+    }
+    g.player.muzzle_t = 0.065
+    g.player.pitch = clamp_f32(g.player.pitch + g.player.recoil * 0.35, -1.15, 0.95)
+    if current_mag(g.player) == 0u32 { start_reload(mut g) }
+}
+
+pub fn try_melee(mut g: Game3D) needs { AudioOut } {
+    if g.player.melee_cd > 0.0 { return }
+    g.player.melee_step = (g.player.melee_step + 1u8) % 3u8
+    g.player.melee_cd = 0.28
+    g.player.melee_t = 0.24
+    let is_kick: bool = g.player.melee_step == 2u8
+    if is_kick { sfx(SFX_KICK, 0.94, 0.0) } else { sfx(SFX_MELEE, 0.88, 0.0) }
+    let dmg: f32 = if is_kick { 92.0 } else { 58.0 }
+    let push: f32 = if is_kick { 4.2 } else { 2.4 }
+    let i: u64 = 0u64
+    while i < g.zombies.len() {
+        let z: Zombie3D = g.zombies[i]
+        if !z.dying && !z.dead {
+            let dx: f32 = z.x - g.player.x
+            let dz: f32 = z.z - g.player.z
+            let d: f32 = sqrt_f32(dx * dx + dz * dz)
+            // Generous 360-ish punch/kick reach when zombies crowd around you!
+            if d <= 3.6 + z.radius {
+                if d > 0.01 {
+                    z.x += (dx / d) * push
+                    z.z += (dz / d) * push
+                    g.zombies[i] = z
+                }
+                damage_zombie(mut g, i, dmg, false, v3(z.x, z.y + 1.2, z.z))
+            }
+        }
+        i += 1u64
+    }
+}
+
+pub fn damage_player(mut g: Game3D, dmg: f32) needs { AudioOut } {
+    if g.player.invuln > 0.0 || g.player.dash_t > 0.0 || !(g.phase is .Playing) { return }
+    let hp_dmg: f32 = dmg
+    if g.player.armor > 0.0 {
+        let absorb: f32 = min_f32(g.player.armor, dmg * 0.60)
+        g.player.armor -= absorb
+        hp_dmg = dmg - absorb
+        sfx(SFX_ARMOR_HIT, 0.74, 0.0)
+    }
+    g.player.hp -= hp_dmg
+    g.player.invuln = 0.45
+    g.player.hit_flash = 0.22
+    g.shake_mag = 0.14; g.shake_t = 0.18
+    sfx(SFX_ZOMBIE_BITE, 0.78, 0.0)
+    sfx(SFX_PLAYER_HURT, 0.85, 0.0)
+    if g.player.hp <= 0.0 {
+        g.player.hp = 0.0
+        g.phase = .GameOver
+        sfx(SFX_PLAYER_DEATH, 0.95, 0.0)
+        if g.score > g.best_score { g.best_score = g.score }
+    }
+}
+
+pub fn update_tps_camera(mut g: Game3D, dt: f32) {
+    let cp: f32 = cos_f32(g.player.pitch)
+    let sp: f32 = sin_f32(g.player.pitch)
+    let cy: f32 = cos_f32(g.player.yaw)
+    let sy: f32 = sin_f32(g.player.yaw)
+    g.cam_fwd = v3_norm(v3(-sy * cp, sp, -cy * cp))
+    let rright: Vec3 = v3(cy, 0.0, -sy)
+
+    // Crisp Free Fire / BGMI over-the-shoulder framing (pulls back cleanly when driving a car!)
+    let driving: bool = g.in_vehicle < g.vehicles.len()
+    let pivot_h: f32 = if driving { 2.65 } else if g.player.crouch { 1.30 } else { 1.88 }
+    let sh_off: f32 = if driving { 0.0 } else if g.player.ads { 0.72 } else { 0.92 }
+    let want_dist: f32 = if driving { 8.4 } else if g.player.ads { 2.6 } else { 4.6 }
+    let spine: Vec3 = v3(g.player.x, g.player.y + pivot_h, g.player.z)
+
+    // Guard shoulder pivot against clipping into a wall corner
+    let sh_t: f32 = raycast_world_boxes(spine, rright, sh_off + 0.28, g.boxes.view_of())
+    let pivot: Vec3 = v3_add(spine, v3_mul(rright, max_f32(0.0, sh_t - 0.28)))
+
+    // Spring-arm camera collision with instant pull-in, smooth push-out
+    let back_dir: Vec3 = v3_mul(g.cam_fwd, -1.0)
+    let hit_t: f32 = raycast_world_boxes(pivot, back_dir, want_dist + 0.4, g.boxes.view_of())
+    let safe_dist: f32 = max_f32(0.9, hit_t - 0.4)
+    if safe_dist < g.cam_dist_smooth {
+        g.cam_dist_smooth = safe_dist
+    } else {
+        g.cam_dist_smooth += (safe_dist - g.cam_dist_smooth) * clamp_f32(dt * 9.0, 0.0, 1.0)
+    }
+
+    let shx: f32 = if g.shake_t > 0.0 { sin_f32(g.time_s * 77.0) * g.shake_mag } else { 0.0 }
+    let shy: f32 = if g.shake_t > 0.0 { cos_f32(g.time_s * 91.0) * g.shake_mag } else { 0.0 }
+    g.cam_eye = v3_add(v3_add(pivot, v3_mul(back_dir, g.cam_dist_smooth)), v3(shx, shy, 0.0))
+    if g.cam_eye.y < 0.35 { g.cam_eye.y = 0.35 }
+    g.cam_target = v3_add(g.cam_eye, v3_mul(g.cam_fwd, 20.0))
+}
+
+pub fn step_game_3d(mut g: Game3D, inp: AshwoodInput, raw_dt: f32) needs { AudioOut } {
+    let dt: f32 = clamp_f32(raw_dt, 0.0, 0.05)
+    g.time_s += dt
+    if inp.width > 0u32 && inp.height > 0u32 { g.win_w = inp.width; g.win_h = inp.height }
+
+    // Global toggles
+    if (inp.keys_pressed & KEY_F3) != 0u32 { g.show_debug = !g.show_debug }
+    if (inp.keys_pressed & KEY_T) != 0u32 { g.touchpad_mode = !g.touchpad_mode }
+    if (inp.keys_pressed & KEY_TAB) != 0u32 && g.phase is .Playing { g.map_open = !g.map_open }
+    if (inp.keys_pressed & KEY_M) != 0u32 {
+        g.muted = !g.muted
+        AudioOut.ashwood_sfx_set_muted(if g.muted { 1u32 } else { 0u32 })
+    }
+
+    // Menu / Pause / GameOver transitions
+    if g.phase is .Title || g.phase is .GameOver {
+        if (inp.keys_pressed & KEY_ENTER) != 0u32 || (inp.mouse_pressed & 1u32) != 0u32 {
+            start_new_run(mut g)
+        }
+        // Scenic slow orbit camera around Ashwood Town on Title/Death screen!
+        let a: f32 = g.time_s * 0.22
+        g.cam_eye = v3(sin_f32(a) * 26.0, 12.0, cos_f32(a) * 26.0)
+        g.cam_target = v3(-4.0, 2.2, -6.0)
+        g.cam_fwd = v3_norm(v3_sub(g.cam_target, g.cam_eye))
+        return
+    }
+    if (inp.keys_pressed & KEY_ESC) != 0u32 || (inp.keys_pressed & KEY_P) != 0u32 {
+        g.phase = if g.phase is .Paused { .Playing } else { .Paused }
+        return
+    }
+    if g.phase is .Paused { return }
+
+    // Timers
+    if g.mission_banner_t > 0.0 { g.mission_banner_t = max_f32(0.0, g.mission_banner_t - dt) }
+    if g.shake_t > 0.0 { g.shake_t = max_f32(0.0, g.shake_t - dt); if g.shake_t <= 0.0 { g.shake_mag = 0.0 } }
+    if g.hitmarker_t > 0.0 { g.hitmarker_t = max_f32(0.0, g.hitmarker_t - dt) }
+    if g.player.invuln > 0.0 { g.player.invuln = max_f32(0.0, g.player.invuln - dt) }
+    if g.player.hit_flash > 0.0 { g.player.hit_flash = max_f32(0.0, g.player.hit_flash - dt) }
+    if g.player.fire_cd > 0.0 { g.player.fire_cd = max_f32(0.0, g.player.fire_cd - dt) }
+    if g.player.muzzle_t > 0.0 { g.player.muzzle_t = max_f32(0.0, g.player.muzzle_t - dt) }
+    if g.player.melee_t > 0.0 { g.player.melee_t = max_f32(0.0, g.player.melee_t - dt) }
+    if g.player.melee_cd > 0.0 { g.player.melee_cd = max_f32(0.0, g.player.melee_cd - dt) }
+    if g.player.dash_cd > 0.0 { g.player.dash_cd = max_f32(0.0, g.player.dash_cd - dt) }
+    if g.player.recoil > 0.0 { g.player.recoil = max_f32(0.0, g.player.recoil - dt * 0.25) }
+    if g.player.reload_t > 0.0 {
+        g.player.reload_t -= dt
+        if g.player.reload_t <= 0.0 { g.player.reload_t = 0.0; finish_reload(mut g); sfx(SFX_RELOAD_DONE, 0.72, 0.0) }
+    }
+
+    // Camera yaw/pitch from WM_INPUT raw mouse (+ Touchpad sensitivity & Q/E/Arrows fallback!)
+    let sens: f32 = if g.touchpad_mode { 0.0022 } else { 0.0028 }
+    let py_scale: f32 = if g.touchpad_mode { 0.72 } else { 1.0 }
+    g.player.yaw -= inp.mouse_dx * sens
+    g.player.pitch = clamp_f32(g.player.pitch - inp.mouse_dy * sens * py_scale, -1.15, 0.95)
+    if (inp.keys_down & KEY_Q) != 0u32 || (inp.keys_down & KEY_LEFT) != 0u32 { g.player.yaw += 2.2 * dt }
+    if (inp.keys_down & KEY_RIGHT) != 0u32 { g.player.yaw -= 2.2 * dt }
+    g.player.yaw = wrap_angle(g.player.yaw)
+
+    // Weapon switches (1..6) & ADS
+    if (inp.keys_pressed & KEY_1) != 0u32 && !(g.player.weapon is .Pistol)  { g.player.weapon = .Pistol;  g.player.reload_t = 0.0; sfx(SFX_WEAPON_SWAP, 0.65, 0.0) }
+    if (inp.keys_pressed & KEY_2) != 0u32 && !(g.player.weapon is .Shotgun) { g.player.weapon = .Shotgun; g.player.reload_t = 0.0; sfx(SFX_WEAPON_SWAP, 0.65, 0.0) }
+    if (inp.keys_pressed & KEY_3) != 0u32 && !(g.player.weapon is .Smg)     { g.player.weapon = .Smg;     g.player.reload_t = 0.0; sfx(SFX_WEAPON_SWAP, 0.65, 0.0) }
+    if (inp.keys_pressed & KEY_4) != 0u32 && !(g.player.weapon is .Rifle)   { g.player.weapon = .Rifle;   g.player.reload_t = 0.0; sfx(SFX_WEAPON_SWAP, 0.65, 0.0) }
+    if (inp.keys_pressed & KEY_5) != 0u32 && !(g.player.weapon is .Bazooka) { g.player.weapon = .Bazooka; g.player.reload_t = 0.0; sfx(SFX_WEAPON_SWAP, 0.65, 0.0) }
+    if (inp.keys_pressed & KEY_6) != 0u32 && !(g.player.weapon is .Grenade) { g.player.weapon = .Grenade; g.player.reload_t = 0.0; sfx(SFX_WEAPON_SWAP, 0.65, 0.0) }
+    if (inp.keys_pressed & KEY_E) != 0u32 { throw_grenade(mut g) }
+    if (inp.keys_pressed & KEY_R) != 0u32 { start_reload(mut g) }
+    g.player.ads = (inp.mouse_down & 2u32) != 0u32
+    g.player.crouch = (inp.keys_down & KEY_CTRL) != 0u32
+
+    // Check nearby drivable vehicle & enter/exit with [F]
+    g.near_vehicle = 999999u64
+    let best_vd: f32 = 4.6
+    let vi: u64 = 0u64
+    while vi < g.vehicles.len() {
+        let vh: Vehicle3D = g.vehicles[vi]
+        let dxv: f32 = vh.x - g.player.x
+        let dzv: f32 = vh.z - g.player.z
+        let dv: f32 = sqrt_f32(dxv * dxv + dzv * dzv)
+        if dv < best_vd { best_vd = dv; g.near_vehicle = vi }
+        vi += 1u64
+    }
+    if (inp.keys_pressed & KEY_F) != 0u32 {
+        if g.in_vehicle < g.vehicles.len() {
+            let vh: Vehicle3D = g.vehicles[g.in_vehicle]
+            let rxv: f32 = cos_f32(vh.yaw)
+            let rzv: f32 = -sin_f32(vh.yaw)
+            g.player.x = vh.x + rxv * (vh.radius + 1.2)
+            g.player.z = vh.z + rzv * (vh.radius + 1.2)
+            g.player.y = 0.0
+            vh.speed = 0.0
+            g.vehicles[g.in_vehicle] = vh
+            g.in_vehicle = 999999u64
+            sfx(SFX_WEAPON_SWAP, 0.72, 0.0)
+        } else if g.near_vehicle < g.vehicles.len() {
+            g.in_vehicle = g.near_vehicle
+            g.drove_car = true
+            sfx(SFX_WEAPON_SWAP, 0.80, 0.0)
+        } else {
+            try_melee(mut g)
+        }
+    }
+
+    // Middle click drops a glowing World Ping / Waypoint at crosshair!
+    if (inp.mouse_pressed & 4u32) != 0u32 {
+        let pt: f32 = raycast_world_boxes(g.cam_eye, g.cam_fwd, 180.0, g.boxes.view_of())
+        let pp: Vec3 = v3_add(g.cam_eye, v3_mul(g.cam_fwd, pt))
+        g.ping_active = true
+        g.ping_x = clamp_f32(pp.x, -WORLD_HALF + 2.0, WORLD_HALF - 2.0)
+        g.ping_z = clamp_f32(pp.z, -WORLD_HALF + 2.0, WORLD_HALF - 2.0)
+        sfx(SFX_PICKUP, 0.60, 0.0)
+    }
+
+    // Driving mode vs On-foot movement (with boosted Sprint & responsive Jump!)
+    if g.in_vehicle < g.vehicles.len() {
+        let vh: Vehicle3D = g.vehicles[g.in_vehicle]
+        let throttle: f32 = 0.0
+        if (inp.keys_down & KEY_W) != 0u32 || (inp.keys_down & KEY_UP) != 0u32 { throttle += 1.0 }
+        if (inp.keys_down & KEY_S) != 0u32 || (inp.keys_down & KEY_DOWN) != 0u32 { throttle -= 1.0 }
+        let steer: f32 = 0.0
+        if (inp.keys_down & KEY_A) != 0u32 { steer += 1.0 }
+        if (inp.keys_down & KEY_D) != 0u32 { steer -= 1.0 }
+        let max_sp: f32 = if (inp.keys_down & KEY_SHIFT) != 0u32 { 32.0 } else { 22.0 }
+        if (inp.keys_down & KEY_SPACE) != 0u32 {
+            vh.speed *= max_f32(0.0, 1.0 - 6.0 * dt)
+        } else if throttle != 0.0 {
+            vh.speed = clamp_f32(vh.speed + throttle * 26.0 * dt, -10.0, max_sp)
+        } else {
+            vh.speed *= max_f32(0.0, 1.0 - 2.8 * dt)
+        }
+        if abs_f32(vh.speed) > 0.3 {
+            let dir_s: f32 = if vh.speed >= 0.0 { 1.0 } else { -1.0 }
+            vh.yaw = wrap_angle(vh.yaw + steer * 2.1 * dir_s * dt)
+        }
+        let vfx: f32 = sin_f32(vh.yaw)
+        let vfz: f32 = cos_f32(vh.yaw)
+        let ox: f32 = vh.x
+        let oz: f32 = vh.z
+        vh.x += vfx * vh.speed * dt
+        vh.z += vfz * vh.speed * dt
+        resolve_capsule_boxes(mut vh.x, 0.0, mut vh.z, vh.radius, vh.height, g.boxes.view_of())
+        // Slow down if bumped into a wall
+        if abs_f32(vh.x - ox) + abs_f32(vh.z - oz) < abs_f32(vh.speed * dt) * 0.3 {
+            vh.speed *= 0.25
+        }
+        g.vehicles[g.in_vehicle] = vh
+        g.player.x = vh.x
+        g.player.y = 0.0
+        g.player.z = vh.z
+        g.player.grounded = true
+        g.player.moving = abs_f32(vh.speed) > 0.5
+        // Ram & roadkill zombies at speed!
+        if abs_f32(vh.speed) > 4.0 {
+            let zi_r: u64 = 0u64
+            while zi_r < g.zombies.len() {
+                let zr: Zombie3D = g.zombies[zi_r]
+                if !zr.dying && !zr.dead {
+                    let drx: f32 = zr.x - vh.x
+                    let drz: f32 = zr.z - vh.z
+                    let rr: f32 = vh.radius + zr.radius + 0.6
+                    if drx * drx + drz * drz <= rr * rr {
+                        let dmg_car: f32 = 45.0 + abs_f32(vh.speed) * 6.5
+                        zr.x += vfx * 3.5
+                        zr.z += vfz * 3.5
+                        g.zombies[zi_r] = zr
+                        damage_zombie(mut g, zi_r, dmg_car, false, v3(zr.x, 1.0, zr.z))
+                    }
+                }
+                zi_r += 1u64
+            }
+        }
+    } else {
+        // Camera-relative on-foot movement
+        let mf: f32 = 0.0
+        let mr: f32 = 0.0
+        if (inp.keys_down & KEY_W) != 0u32 || (inp.keys_down & KEY_UP) != 0u32 { mf += 1.0 }
+        if (inp.keys_down & KEY_S) != 0u32 || (inp.keys_down & KEY_DOWN) != 0u32 { mf -= 1.0 }
+        if (inp.keys_down & KEY_D) != 0u32 { mr += 1.0 }
+        if (inp.keys_down & KEY_A) != 0u32 { mr -= 1.0 }
+        let fx: f32 = -sin_f32(g.player.yaw)
+        let fz: f32 = -cos_f32(g.player.yaw)
+        let rx: f32 = cos_f32(g.player.yaw)
+        let rz: f32 = -sin_f32(g.player.yaw)
+        let mx: f32 = fx * mf + rx * mr
+        let mz: f32 = fz * mf + rz * mr
+        let ml: f32 = sqrt_f32(mx * mx + mz * mz)
+        if ml > 0.01 { mx /= ml; mz /= ml; g.player.moving = true } else { g.player.moving = false }
+
+        g.player.sprinting = g.player.moving && !g.player.crouch && (inp.keys_down & KEY_SHIFT) != 0u32 && g.player.stamina > 2.0
+        if g.player.sprinting { g.player.stamina = max_f32(0.0, g.player.stamina - 12.0 * dt) }
+        else { g.player.stamina = min_f32(100.0, g.player.stamina + 24.0 * dt) }
+
+        let speed: f32 = if g.player.crouch { 3.6 } else if g.player.sprinting { 12.5 } else { 6.8 }
+        if g.player.dash_t > 0.0 {
+            g.player.dash_t = max_f32(0.0, g.player.dash_t - dt)
+            g.player.x += g.player.dash_x * 16.0 * dt
+            g.player.z += g.player.dash_z * 16.0 * dt
+        } else if g.player.moving {
+            g.player.x += mx * speed * dt
+            g.player.z += mz * speed * dt
+            g.player.anim_t += dt * (if g.player.sprinting { 14.0 } else { 8.5 })
+            g.player.step_t -= dt
+            if g.player.grounded && g.player.step_t <= 0.0 {
+                g.player.step_t = if g.player.sprinting { 0.24 } else { 0.40 }
+                sfx(SFX_STEP, 0.26, 0.0)
+            }
+        }
+
+        // Responsive Jump (triggers on Space pressed OR held when grounded!)
+        if ((inp.keys_pressed & KEY_SPACE) != 0u32 || (inp.keys_down & KEY_SPACE) != 0u32) && g.player.grounded {
+            g.player.vy = 8.4
+            g.player.grounded = false
+            sfx(SFX_DASH, 0.42, 0.0)
+        }
+        g.player.vy -= 18.0 * dt
+        g.player.y += g.player.vy * dt
+        if g.player.y <= 0.0 {
+            if !g.player.grounded && g.player.vy < -3.0 { sfx(SFX_LAND_THUD, 0.55, 0.0) }
+            g.player.y = 0.0; g.player.vy = 0.0; g.player.grounded = true
+        }
+
+        let ph: f32 = if g.player.crouch { 1.25 } else { 1.80 }
+        resolve_capsule_boxes(mut g.player.x, g.player.y, mut g.player.z, PLAYER_RADIUS, ph, g.boxes.view_of())
+    }
+
+    // Enterable Safe House Clinic detection (-18, 18)
+    if g.player.x > -24.5 && g.player.x < -11.5 && g.player.z > 12.5 && g.player.z < 23.5 {
+        g.entered_clinic = true
+    }
+
+    // 5-Stage Mission Progression!
+    let mission_done: bool = match g.mission_stage {
+        0u32 => g.kills >= 5u32
+        1u32 => g.entered_clinic
+        2u32 => g.drove_car
+        3u32 => g.wave >= 2u32
+        4u32 => g.kills >= 20u32
+        _ => false
+    }
+    if mission_done && g.mission_stage < 5u32 {
+        g.mission_stage += 1u32
+        g.mission_banner_t = 3.2
+        g.score += 500u64
+        if g.score > g.best_score { g.best_score = g.score }
+        g.player.hp = min_f32(g.player.max_hp, g.player.hp + 25.0)
+        g.player.armor = min_f32(g.player.max_armor, g.player.armor + 25.0)
+        sfx(SFX_WAVE_CLEAR, 0.85, 0.0)
+    }
+
+    update_tps_camera(mut g, dt)
+
+    // Combat input (only when on foot and map is closed!)
+    if !g.map_open && g.in_vehicle >= g.vehicles.len() {
+        if (inp.mouse_down & 1u32) != 0u32 || (inp.keys_down & KEY_J) != 0u32 { try_fire(mut g) }
+        if (inp.mouse_pressed & 2u32) != 0u32 && has_close_zombie(g, 3.4) { try_melee(mut g) }
+        if (inp.keys_pressed & KEY_G) != 0u32 || (inp.keys_pressed & KEY_K) != 0u32 {
+            try_melee(mut g)
+        }
+    }
+
+    // Wave spawning & eerie zombie groans
+    if g.phase is .WaveClear {
+        g.clear_t -= dt
+        if g.clear_t <= 0.0 { start_wave(mut g, g.wave + 1u32) }
+    } else if g.to_spawn > 0u32 && g.zombies.len() < MAX_ZOMBIES {
+        g.spawn_t -= dt
+        if g.spawn_t <= 0.0 {
+            let ang: f32 = rng_range(mut g.rng, 0.0, TAU)
+            let dist: f32 = rng_range(mut g.rng, 22.0, 38.0)
+            let sx: f32 = clamp_f32(g.player.x + cos_f32(ang) * dist, -WORLD_HALF + 4.0, WORLD_HALF - 4.0)
+            let sz: f32 = clamp_f32(g.player.z + sin_f32(ang) * dist, -WORLD_HALF + 4.0, WORLD_HALF - 4.0)
+            let roll: f32 = rng_f32(mut g.rng)
+            let kind: ZombieKind = if g.wave >= 2u32 && roll < 0.18 { .Brute } else if roll < 0.45 { .Runner } else { .Walker }
+            spawn_zombie(mut g, kind, sx, sz)
+            g.to_spawn -= 1u32
+            g.spawn_t = max_f32(0.55, 1.8 - g.wave.to_f32() * 0.12)
+        }
+    }
+
+    g.groan_t -= dt
+    if g.groan_t <= 0.0 && g.zombies.len() > 0u64 {
+        g.groan_t = rng_range(mut g.rng, 3.5, 8.0)
+        let zi: u64 = rng_next(mut g.rng) % g.zombies.len()
+        if !g.zombies[zi].dying {
+            let zsnd: u32 = if g.zombies[zi].kind is .Brute || g.zombies[zi].kind is .Boss { SFX_ZOMBIE_ROAR } else { SFX_GROAN }
+            spatial_sfx(g, zsnd, g.zombies[zi].x, g.zombies[zi].z, if zsnd == SFX_ZOMBIE_ROAR { 0.62 } else { 0.44 })
+        }
+    }
+
+    // Update zombies
+    let alive: u32 = 0u32
+    let i: u64 = 0u64
+    while i < g.zombies.len() {
+        let z: Zombie3D = g.zombies[i]
+        if z.dying {
+            z.death_t -= dt
+            if z.death_t <= 0.0 { z.dead = true }
+            g.zombies[i] = z
+        } else if !z.dead {
+            alive += 1u32
+            if z.hit_flash > 0.0 { z.hit_flash = max_f32(0.0, z.hit_flash - dt) }
+            if z.stagger_t > 0.0 { z.stagger_t = max_f32(0.0, z.stagger_t - dt) }
+            if z.attack_cd > 0.0 { z.attack_cd = max_f32(0.0, z.attack_cd - dt) }
+            let dx: f32 = g.player.x - z.x
+            let dz: f32 = g.player.z - z.z
+            let d: f32 = sqrt_f32(dx * dx + dz * dz)
+            if d > 0.1 {
+                // Yaw faces player (-Z forward convention)
+                let nx: f32 = dx / d
+                let nz: f32 = dz / d
+                z.yaw = mat_yaw_from_dir(nx, nz)
+                if z.stagger_t <= 0.0 {
+                    z.x += nx * z.speed * dt
+                    z.z += nz * z.speed * dt
+                }
+            }
+            z.anim_t += dt * (if z.kind is .Runner { 11.0 } else { 5.2 })
+            resolve_capsule_boxes(mut z.x, z.y, mut z.z, z.radius, z.height, g.boxes.view_of())
+
+            // HARD PLAYER <-> ZOMBIE SEPARATION (monsters can NEVER clip inside or under you!)
+            let sep_dx: f32 = z.x - g.player.x
+            let sep_dz: f32 = z.z - g.player.z
+            let sep_d2: f32 = sep_dx * sep_dx + sep_dz * sep_dz
+            let min_sep: f32 = z.radius + PLAYER_RADIUS + 0.42
+            if sep_d2 < min_sep * min_sep {
+                let sd: f32 = if sep_d2 > 0.0001 { sqrt_f32(sep_d2) } else { 0.01 }
+                let snx: f32 = if sep_d2 > 0.0001 { sep_dx / sd } else { 0.0 }
+                let snz: f32 = if sep_d2 > 0.0001 { sep_dz / sd } else { -1.0 }
+                z.x = g.player.x + snx * min_sep
+                z.z = g.player.z + snz * min_sep
+                d = min_sep
+            }
+
+            if d < z.radius + PLAYER_RADIUS + 0.65 && z.attack_cd <= 0.0 && g.player.y < z.height {
+                z.attack_cd = if z.kind is .Boss { 1.0 } else if z.kind is .Brute { 1.15 } else { 0.85 }
+                damage_player(mut g, z.damage)
+            }
+            g.zombies[i] = z
+        }
+        i += 1u64
+    }
+
+    // ZOMBIE <-> ZOMBIE SEPARATION (proper spread-out horde!)
+    let za_i: u64 = 0u64
+    while za_i < g.zombies.len() {
+        if !g.zombies[za_i].dying && !g.zombies[za_i].dead {
+            let zb_i: u64 = za_i + 1u64
+            while zb_i < g.zombies.len() {
+                if !g.zombies[zb_i].dying && !g.zombies[zb_i].dead {
+                    let za: Zombie3D = g.zombies[za_i]
+                    let zb: Zombie3D = g.zombies[zb_i]
+                    let dx: f32 = zb.x - za.x
+                    let dz: f32 = zb.z - za.z
+                    let md: f32 = za.radius + zb.radius + 0.25
+                    let d2: f32 = dx * dx + dz * dz
+                    if d2 > 0.0001 && d2 < md * md {
+                        let d: f32 = sqrt_f32(d2)
+                        let push: f32 = (md - d) * 0.45
+                        let px: f32 = (dx / d) * push
+                        let pz: f32 = (dz / d) * push
+                        za.x -= px; za.z -= pz
+                        zb.x += px; zb.z += pz
+                        g.zombies[za_i] = za
+                        g.zombies[zb_i] = zb
+                    }
+                }
+                zb_i += 1u64
+            }
+        }
+        za_i += 1u64
+    }
+
+    // Wave clear
+    if g.phase is .Playing && g.to_spawn == 0u32 && alive == 0u32 {
+        g.phase = .WaveClear; g.clear_t = 2.6
+        g.player.hp = min_f32(g.player.max_hp, g.player.hp + 25.0)
+        g.player.armor = min_f32(g.player.max_armor, g.player.armor + 25.0)
+        g.player.shotgun_res += 8u32; g.player.smg_res += 40u32; g.player.rifle_res += 32u32
+        g.score += 300u64 * g.wave.to_u64()
+        if g.score > g.best_score { g.best_score = g.score }
+        sfx(SFX_WAVE_CLEAR, 0.85, 0.0)
+    }
+
+    // Pickups
+    i = 0u64
+    while i < g.pickups.len() {
+        let pk: Pickup3D = g.pickups[i]
+        if !pk.dead {
+            pk.life -= dt
+            if pk.life <= 0.0 { pk.dead = true }
+            else {
+                let dx: f32 = g.player.x - pk.x
+                let dz: f32 = g.player.z - pk.z
+                if dx * dx + dz * dz < 1.8 * 1.8 {
+                    pk.dead = true
+                    sfx(SFX_PICKUP, 0.80, 0.0)
+                    match pk.kind {
+                        .Medkit => { g.player.hp = min_f32(g.player.max_hp, g.player.hp + 35.0); sfx(SFX_HEAL, 0.85, 0.0) }
+                        .Armor => g.player.armor = min_f32(g.player.max_armor, g.player.armor + 40.0)
+                        .Ammo => { g.player.shotgun_res += 10u32; g.player.smg_res += 45u32; g.player.rifle_res += 36u32; g.player.bazooka_res += 3u32 }
+                        .WeaponBazooka => { g.player.bazooka_mag = 1u32; g.player.bazooka_res += 5u32; g.player.weapon = .Bazooka; g.player.reload_t = 0.0 }
+                        .WeaponGrenade => { g.player.grenades += 4u32; g.player.weapon = .Grenade; g.player.reload_t = 0.0 }
+                        .WeaponShotgun => { g.player.shotgun_mag = 6u32; g.player.shotgun_res += 18u32; g.player.weapon = .Shotgun; g.player.reload_t = 0.0 }
+                    }
+                }
+            }
+            g.pickups[i] = pk
+        }
+        i += 1u64
+    }
+
+    // Tracers & Particles
+    i = 0u64
+    while i < g.tracers.len() {
+        let tr: Tracer3D = g.tracers[i]
+        tr.life -= dt
+        if tr.life <= 0.0 { tr.dead = true }
+        g.tracers[i] = tr
+        i += 1u64
+    }
+    i = 0u64
+    while i < g.particles.len() {
+        let p: Particle3D = g.particles[i]
+        p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt
+        p.vy -= 14.0 * dt
+        if p.y < 0.05 { p.y = 0.05; p.vy *= -0.25 }
+        p.life -= dt
+        if p.life <= 0.0 { p.dead = true }
+        g.particles[i] = p
+        i += 1u64
+    }
+
+    // Compact dead records in-place (zero Vec realloc when nothing died!)
+    compact_3d(mut g)
+}
+
+fn mat_yaw_from_dir(dx: f32, dz: f32) -> f32 {
+    // Simple atan2 approximation matching our -Z forward convention
+    let ax: f32 = abs_f32(dx)
+    let az: f32 = abs_f32(dz)
+    let t: f32 = if az > ax { ax / max_f32(az, 0.0001) } else { az / max_f32(ax, 0.0001) }
+    let a: f32 = t / (1.0 + 0.28 * t * t)
+    if az > ax {
+        if dz < 0.0 { return if dx < 0.0 { a } else { -a } }
+        return if dx < 0.0 { PI - a } else { -PI + a }
+    } else {
+        let base: f32 = PI * 0.5 - a
+        if dx < 0.0 { return if dz < 0.0 { base } else { PI - base } }
+        return if dz < 0.0 { -base } else { -PI + base }
+    }
+}
+
+fn compact_3d(mut g: Game3D) {
+    let i: u64 = 0u64
+    while i < g.zombies.len() {
+        if g.zombies[i].dead { let _ = g.zombies.swap_remove(i) catch { std.NotFound { .. } => g.zombies[i] } } else { i += 1u64 }
+    }
+    i = 0u64
+    while i < g.pickups.len() {
+        if g.pickups[i].dead { let _ = g.pickups.swap_remove(i) catch { std.NotFound { .. } => g.pickups[i] } } else { i += 1u64 }
+    }
+    i = 0u64
+    while i < g.tracers.len() {
+        if g.tracers[i].dead { let _ = g.tracers.swap_remove(i) catch { std.NotFound { .. } => g.tracers[i] } } else { i += 1u64 }
+    }
+    i = 0u64
+    while i < g.particles.len() {
+        if g.particles[i].dead { let _ = g.particles.swap_remove(i) catch { std.NotFound { .. } => g.particles[i] } } else { i += 1u64 }
+    }
+}

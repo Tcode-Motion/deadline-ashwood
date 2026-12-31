@@ -1,0 +1,100 @@
+namespace ashwood3d
+
+pub extern service WinHost {
+    pub fn ashwood_win_open(w: u32, h: u32) -> i32 = "ashwood_win_open"
+    pub fn ashwood_win_close() = "ashwood_win_close"
+    pub fn ashwood_win_poll(mut out: AshwoodInput) = "ashwood_win_poll"
+    pub fn ashwood_win_set_lock(locked: u32) = "ashwood_win_set_lock"
+    pub fn ashwood_win_hwnd() -> std.ffi.Ptr<u8> = "ashwood_win_hwnd"
+    pub fn ashwood_now_ns() -> u64 = "ashwood_now_ns"
+    pub fn ashwood_win_autoshot() -> u32 = "ashwood_win_autoshot"
+}
+
+pub extern service D3DGfx {
+    pub fn ashwood_d3d_init(hwnd: std.ffi.Ptr<u8>, w: u32, h: u32) -> i32 = "ashwood_d3d_init"
+    pub fn ashwood_d3d_shutdown() = "ashwood_d3d_shutdown"
+    pub fn ashwood_d3d_resize(w: u32, h: u32) = "ashwood_d3d_resize"
+    pub fn ashwood_d3d_request_screenshot() = "ashwood_d3d_request_screenshot"
+    pub fn ashwood_d3d_loaded_models() -> u32 = "ashwood_d3d_loaded_models"
+    pub fn ashwood_d3d_render_frame(
+        frame: AshwoodFrameCB,
+        @ptr insts: [AshwoodInstance],
+        inst_count: u32,
+        @ptr models: [AshwoodModelDraw],
+        model_count: u32,
+        @ptr quads: [AshwoodUIQuad],
+        quad_count: u32,
+    ) -> i32 = "ashwood_d3d_render_frame"
+    pub fn ashwood_d3d_last_draw_calls() -> u32 = "ashwood_d3d_last_draw_calls"
+}
+
+pub fn run() -> u8 needs { WinHost, D3DGfx, AudioOut } {
+    if WinHost.ashwood_win_open(1280u32, 720u32) == 0 { return 2u8 }
+    defer WinHost.ashwood_win_close()
+    let hwnd: std.ffi.Ptr<u8> = WinHost.ashwood_win_hwnd()
+    if D3DGfx.ashwood_d3d_init(hwnd, 1280u32, 720u32) == 0 { return 3u8 }
+    defer D3DGfx.ashwood_d3d_shutdown()
+    let _ = AudioOut.ashwood_sfx_init()
+    defer AudioOut.ashwood_sfx_shutdown()
+
+    let g: Game3D = new_game_3d()
+    g.loaded_models = D3DGfx.ashwood_d3d_loaded_models()
+    let inp: AshwoodInput = AshwoodInput {}
+    let insts: Vec<AshwoodInstance> = Vec.with_capacity<AshwoodInstance>(1024u64)
+    let models: Vec<AshwoodModelDraw> = Vec.with_capacity<AshwoodModelDraw>(256u64)
+    let quads: Vec<AshwoodUIQuad> = Vec.with_capacity<AshwoodUIQuad>(512u64)
+    let last_ns: u64 = WinHost.ashwood_now_ns()
+    let autoshot: bool = WinHost.ashwood_win_autoshot() != 0u32
+    let frame_num: u32 = 0u32
+
+    while true {
+        WinHost.ashwood_win_poll(mut inp)
+        if (inp.flags & 1u32) != 0u32 { break }
+        if (inp.flags & 4u32) != 0u32 {
+            D3DGfx.ashwood_d3d_resize(inp.width, inp.height)
+        }
+        if (inp.keys_pressed & KEY_F12) != 0u32 {
+            D3DGfx.ashwood_d3d_request_screenshot()
+        }
+        if autoshot {
+            frame_num += 1u32
+            if frame_num == 8u32 {
+                g.show_debug = false
+                D3DGfx.ashwood_d3d_request_screenshot()
+            } else if frame_num == 12u32 {
+                start_new_run(mut g)
+                g.show_debug = true
+            } else if frame_num == 26u32 {
+                D3DGfx.ashwood_d3d_request_screenshot()
+            } else if frame_num == 32u32 {
+                break
+            }
+        }
+        let lock_want: u32 = if !autoshot && (g.phase is .Playing || g.phase is .WaveClear) { 1u32 } else { 0u32 }
+        WinHost.ashwood_win_set_lock(lock_want)
+
+        let now_ns: u64 = WinHost.ashwood_now_ns()
+        let dt: f32 = if now_ns > last_ns { (now_ns - last_ns).to_f32() / 1000000000.0 } else { 0.016 }
+        last_ns = now_ns
+        if dt > 0.0005 {
+            g.fps = g.fps * 0.90 + (1.0 / max_f32(dt, 0.001)) * 0.10
+        }
+
+        step_game_3d(mut g, inp, dt)
+        let frame: AshwoodFrameCB = build_frame(g, mut insts, mut models, mut quads)
+        g.inst_count = insts.len().to_u32()
+        g.model_count = models.len().to_u32()
+        let _ = D3DGfx.ashwood_d3d_render_frame(
+            frame,
+            insts.view_of(), insts.len().to_u32(),
+            models.view_of(), models.len().to_u32(),
+            quads.view_of(), quads.len().to_u32(),
+        )
+        g.draw_calls = D3DGfx.ashwood_d3d_last_draw_calls()
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { WinHost, D3DGfx, AudioOut } { run() }
+}

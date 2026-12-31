@@ -1,0 +1,24 @@
+/// DEADLINE: ASHWOOD 3D — Genuine Direct3D 11 Third-Person Zombie Apocalypse Survival Game.
+/// Uses cgltf.h (MIT), stb_image.h (PD/MIT), miniaudio.h (PD/MIT-0), and verified CC0 GLB assets.
+Package {
+    name: "ashwood3d"
+    version: "0.4.0"
+    entry: "ashwood3d.main"
+    deps: []
+    ffi: .Some { value: Ffi {
+        symbols: ["ashwood_*", "ash_core_*"]
+        common: Link { include_dirs: ["native", "native/third_party"] }
+        windows: Link {
+            c_sources: [
+                "native/win32_host.c",
+                "native/d3d11_render.c",
+                "native/gltf_loader.c",
+                "native/audio_engine.c",
+            ]
+            include_dirs: ["native", "native/third_party"]
+            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS", "-O2"]
+            libs: ["d3d11", "dxgi", "dxguid", "d3dcompiler", "user32", "gdi32", "ole32", "winmm"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    } }
+}

@@ -1,0 +1,537 @@
+namespace ashwood3d
+
+fn push_inst(mut list: Vec<AshwoodInstance>, model: [f32; 16], r: f32, g: f32, b: f32, a: f32, rough: f32, em: f32, mesh: f32, flags: f32) {
+    if list.len() >= 4090u64 { return }
+    list.push(AshwoodInstance {
+        model,
+        color: [r, g, b, a],
+        params: [rough, em, mesh, flags],
+    })
+}
+
+fn push_mod(mut list: Vec<AshwoodModelDraw>, model_id: u32, pos: Vec3, yaw: f32, scale: f32, tr: f32, tg: f32, tb: f32, clip: u32, anim_t: f32) {
+    if list.len() >= 512u64 { return }
+    list.push(AshwoodModelDraw {
+        model: mat4_trs_yaw(pos, yaw, v3(scale, scale, scale)),
+        tint: [tr, tg, tb, 1.0],
+        model_id,
+        anim_clip: clip,
+        anim_time: anim_t,
+        flags: 1u32,
+    })
+}
+
+fn pack_rgba(r: u32, g: u32, b: u32, a: u32) -> u32 {
+    (r & 255u32) | ((g & 255u32) << 8u32) | ((b & 255u32) << 16u32) | ((a & 255u32) << 24u32)
+}
+
+fn ui_rect(mut q: Vec<AshwoodUIQuad>, x: f32, y: f32, w: f32, h: f32, col: u32) {
+    if q.len() >= 2040u64 { return }
+    q.push(AshwoodUIQuad { x, y, w, h, rgba: col, textured: 0u32 })
+}
+
+fn ui_text(mut q: Vec<AshwoodUIQuad>, s: str, x: f32, y: f32, scale: f32, col: u32) {
+    let cx: f32 = x
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n && q.len() < 2040u64 {
+        let ch: u32 = s.byte(i).to_u32()
+        if ch >= 32u32 && ch <= 127u32 {
+            let idx: u32 = ch - 32u32
+            let gx: f32 = ((idx % 16u32) * 6u32).to_f32()
+            let gy: f32 = ((idx / 16u32) * 8u32).to_f32()
+            q.push(AshwoodUIQuad {
+                x: cx, y, w: 5.0 * scale, h: 7.0 * scale,
+                u0: gx / 96.0, v0: gy / 48.0,
+                u1: (gx + 5.0) / 96.0, v1: (gy + 7.0) / 48.0,
+                rgba: col, textured: 1u32,
+            })
+        }
+        cx += 6.0 * scale
+        i += 1u64
+    }
+}
+
+pub fn build_frame(g: Game3D, mut insts: Vec<AshwoodInstance>, mut models: Vec<AshwoodModelDraw>, mut quads: Vec<AshwoodUIQuad>) -> AshwoodFrameCB {
+    insts.clear()
+    models.clear()
+    quads.clear()
+
+    let w: f32 = g.win_w.to_f32()
+    let h: f32 = g.win_h.to_f32()
+    let aspect: f32 = w / max_f32(h, 1.0)
+    let fov: f32 = if g.player.ads { 0.80 } else if g.player.sprinting { 1.24 } else { 1.10 }
+    let view: [f32; 16] = mat4_look_at_rh(g.cam_eye, g.cam_target, v3(0.0, 1.0, 0.0))
+    let proj: [f32; 16] = mat4_perspective_inf_rev_rh(fov, aspect, 0.15)
+    let vp: [f32; 16] = mat4_mul(proj, view)
+
+    let flash_int: f32 = if g.player.muzzle_t > 0.0 { 4.2 } else { 0.0 }
+    let fx: f32 = -sin_f32(g.player.yaw); let fz: f32 = -cos_f32(g.player.yaw)
+    let rx: f32 =  cos_f32(g.player.yaw); let rz: f32 = -sin_f32(g.player.yaw)
+
+    let frame = AshwoodFrameCB {
+        view_proj: vp,
+        cam_pos: [g.cam_eye.x, g.cam_eye.y, g.cam_eye.z, g.time_s],
+        sun_dir: [0.55, 0.72, 0.44, 1.35],
+        sun_color: [1.0, 0.86, 0.68, 0.95],
+        fog_color: [0.11, 0.13, 0.18, 0.0075],
+        flash_pos: [g.player.x + fx * 1.1, g.player.y + 1.35, g.player.z + fz * 1.1, flash_int],
+        flash_col: [1.0, 0.76, 0.30, 12.0],
+        viewport: [w, h, 1.0 / max_f32(w, 1.0), 1.0 / max_f32(h, 1.0)],
+    }
+
+    // 1. Ground plane (darker overgrown zombie-apocalypse turf for rich contrast!)
+    push_inst(mut insts, mat4_trs_yaw(v3(0.0, 0.0, 0.0), 0.0, v3(WORLD_HALF * 2.2, 1.0, WORLD_HALF * 2.2)), 0.08, 0.12, 0.07, 1.0, 0.96, 0.0, MESH_PLANE, 1.0)
+
+    // 2. Roads, sidewalks, yellow stripes, perimeter walls (skip invisible GLB collision proxies mesh==99.0)
+    let i: u64 = 0u64
+    while i < g.boxes.len() {
+        let bx: Box3D = g.boxes[i]
+        if bx.mesh < 90.0 {
+            push_inst(mut insts, mat4_trs_yaw(v3(bx.cx, bx.cy + bx.sy * 0.5, bx.cz), 0.0, v3(bx.sx, bx.sy, bx.sz)), bx.r, bx.g, bx.b, 1.0, bx.rough, bx.is_emissive, bx.mesh, 0.0)
+        }
+        i += 1u64
+    }
+
+    // 3. Real CC0 GLB Town Buildings, Streetlamps, Benches, Barrels & Crates!
+    i = 0u64
+    while i < g.props.len() {
+        let pr: Prop3D = g.props[i]
+        push_mod(mut models, pr.model_id, v3(pr.x, pr.y, pr.z), pr.yaw, pr.height, 1.0, 1.0, 1.0, 0u32, 0.0)
+        i += 1u64
+    }
+
+    // 3b. Drivable CC0 GLB Vehicles!
+    i = 0u64
+    while i < g.vehicles.len() {
+        let vh: Vehicle3D = g.vehicles[i]
+        push_mod(mut models, vh.model_id, v3(vh.x, 0.0, vh.z), vh.yaw, vh.height, 1.0, 1.0, 1.0, 0u32, 0.0)
+        i += 1u64
+    }
+
+    // 3c. Active World Ping / Mission Beacon beam!
+    let obj_x: f32 = if g.ping_active { g.ping_x } else if g.mission_stage == 1u32 { -18.0 } else if g.mission_stage == 2u32 && g.vehicles.len() > 0u64 { g.vehicles[0u64].x } else { 0.0 }
+    let obj_z: f32 = if g.ping_active { g.ping_z } else if g.mission_stage == 1u32 { 18.0 } else if g.mission_stage == 2u32 && g.vehicles.len() > 0u64 { g.vehicles[0u64].z } else { 0.0 }
+    let show_beacon: bool = g.ping_active || g.mission_stage == 1u32 || g.mission_stage == 2u32
+    if show_beacon {
+        let pulse: f32 = 1.0 + sin_f32(g.time_s * 5.0) * 0.18
+        push_inst(mut insts, mat4_trs_yaw(v3(obj_x, 9.0, obj_z), 0.0, v3(0.22, 18.0, 0.22)), 1.0, 0.80, 0.16, 1.0, 0.1, 2.2, MESH_CYLINDER, 0.0)
+        push_inst(mut insts, mat4_trs_yaw(v3(obj_x, 0.16, obj_z), g.time_s * 1.5, v3(2.4 * pulse, 0.10, 2.4 * pulse)), 1.0, 0.78, 0.14, 1.0, 0.1, 1.6, MESH_CYLINDER, 0.0)
+    }
+
+    // 4. 3D Pine & Autumn Trees
+    i = 0u64
+    while i < g.trees.len() {
+        let t: Tree3D = g.trees[i]
+        let s: f32 = t.scale
+        push_inst(mut insts, mat4_trs_yaw(v3(t.x, 1.8 * s, t.z), 0.0, v3(0.55 * s, 3.6 * s, 0.55 * s)), 0.24, 0.16, 0.09, 1.0, 0.92, 0.0, MESH_CYLINDER, 0.0)
+        let fr: f32 = if t.kind == 0u8 { 0.09 } else { 0.34 }
+        let fg: f32 = if t.kind == 0u8 { 0.22 } else { 0.20 }
+        let fb: f32 = if t.kind == 0u8 { 0.10 } else { 0.10 }
+        push_inst(mut insts, mat4_trs_yaw(v3(t.x, 3.8 * s, t.z), 0.0, v3(3.6 * s, 3.0 * s, 3.6 * s)), fr, fg, fb, 1.0, 0.90, 0.0, MESH_CONE, 0.0)
+        push_inst(mut insts, mat4_trs_yaw(v3(t.x, 5.4 * s, t.z), 0.0, v3(2.8 * s, 2.6 * s, 2.8 * s)), fr * 1.15, fg * 1.15, fb * 1.15, 1.0, 0.90, 0.0, MESH_CONE, 0.0)
+        push_inst(mut insts, mat4_trs_yaw(v3(t.x, 6.8 * s, t.z), 0.0, v3(1.9 * s, 2.2 * s, 1.9 * s)), fr * 1.30, fg * 1.30, fb * 1.30, 1.0, 0.90, 0.0, MESH_CONE, 0.0)
+        i += 1u64
+    }
+
+    // 5. Bobbing 3D Pickups & Street Weapons!
+    i = 0u64
+    while i < g.pickups.len() {
+        let pk: Pickup3D = g.pickups[i]
+        let bob: f32 = sin_f32(g.time_s * 3.5 + i.to_f32()) * 0.14
+        let py: f32 = pk.y + bob
+        match pk.kind {
+            .Medkit => push_inst(mut insts, mat4_trs_yaw(v3(pk.x, py, pk.z), g.time_s * 1.8, v3(0.68, 0.56, 0.68)), 0.92, 0.18, 0.18, 1.0, 0.3, 0.85, MESH_BOX, 0.0)
+            .Armor  => push_inst(mut insts, mat4_trs_yaw(v3(pk.x, py, pk.z), g.time_s * 1.8, v3(0.68, 0.56, 0.68)), 0.22, 0.62, 0.98, 1.0, 0.3, 0.85, MESH_BOX, 0.0)
+            .Ammo   => push_inst(mut insts, mat4_trs_yaw(v3(pk.x, py, pk.z), g.time_s * 1.8, v3(0.68, 0.56, 0.68)), 0.88, 0.72, 0.16, 1.0, 0.3, 0.85, MESH_BOX, 0.0)
+            .WeaponBazooka => {
+                push_inst(mut insts, mat4_trs_yx(v3(pk.x, py, pk.z), g.time_s * 1.6, 1.57, v3(0.26, 1.55, 0.26)), 0.24, 0.38, 0.18, 1.0, 0.4, 0.45, MESH_CYLINDER, 0.0)
+                push_inst(mut insts, mat4_trs_yaw(v3(pk.x, py - 0.32, pk.z), g.time_s * 1.6, v3(0.95, 0.06, 0.95)), 1.0, 0.58, 0.12, 1.0, 0.2, 1.2, MESH_CYLINDER, 0.0)
+            }
+            .WeaponGrenade => {
+                push_inst(mut insts, mat4_trs_yaw(v3(pk.x, py, pk.z), g.time_s * 2.0, v3(0.46, 0.54, 0.46)), 0.22, 0.46, 0.20, 1.0, 0.35, 0.6, MESH_SPHERE, 0.0)
+                push_inst(mut insts, mat4_trs_yaw(v3(pk.x, py - 0.32, pk.z), g.time_s * 1.6, v3(0.85, 0.06, 0.85)), 0.98, 0.26, 0.16, 1.0, 0.2, 1.2, MESH_CYLINDER, 0.0)
+            }
+            .WeaponShotgun => {
+                push_inst(mut insts, mat4_trs_yaw(v3(pk.x, py, pk.z), g.time_s * 1.6, v3(0.18, 0.20, 1.25)), 0.18, 0.19, 0.22, 1.0, 0.35, 0.3, MESH_BOX, 0.0)
+                push_inst(mut insts, mat4_trs_yaw(v3(pk.x, py - 0.32, pk.z), g.time_s * 1.6, v3(0.85, 0.06, 0.85)), 0.95, 0.82, 0.22, 1.0, 0.2, 1.1, MESH_CYLINDER, 0.0)
+            }
+        }
+        i += 1u64
+    }
+
+    // 6. Real Rigged & Animated CC0 Hero Survivor (hidden while driving inside a car!)
+    if g.in_vehicle >= g.vehicles.len() {
+        let p_clip: u32 = if !g.player.grounded { 3u32 }
+            else if g.player.melee_t > 0.0 { 6u32 }
+            else if g.player.sprinting { 2u32 }
+            else if g.player.moving { 1u32 }
+            else { 0u32 }
+        let ptr: f32 = if g.player.hit_flash > 0.0 { 1.4 } else { 1.0 }
+        let ptg: f32 = if g.player.hit_flash > 0.0 { 0.4 } else { 1.0 }
+        let ptb: f32 = if g.player.hit_flash > 0.0 { 0.4 } else { 1.0 }
+        // Rotate +PI so glTF +Z forward aligns with our -Z forward convention
+        push_mod(mut models, MOD_HERO, v3(g.player.x, g.player.y, g.player.z), g.player.yaw + PI, if g.player.crouch { 1.45 } else { 1.85 }, ptr, ptg, ptb, p_clip, g.time_s)
+    }
+
+    // Held 3D Weapon + Muzzle flash clearly visible on right side
+    let wx: f32 = g.player.x + rx * 0.50 + fx * 0.62
+    let wy: f32 = g.player.y + (if g.player.crouch { 0.88 } else { 1.16 })
+    let wz: f32 = g.player.z + rz * 0.50 + fz * 0.62
+    match g.player.weapon {
+        .Pistol  => push_inst(mut insts, mat4_trs_yaw(v3(wx, wy, wz), g.player.yaw, v3(0.08, 0.12, 0.36)), 0.14, 0.15, 0.17, 1.0, 0.35, 0.0, MESH_BOX, 0.0)
+        .Shotgun => {
+            push_inst(mut insts, mat4_trs_yaw(v3(wx, wy, wz), g.player.yaw, v3(0.11, 0.13, 0.88)), 0.16, 0.17, 0.18, 1.0, 0.38, 0.0, MESH_BOX, 0.0)
+            push_inst(mut insts, mat4_trs_yaw(v3(wx - fx * 0.24, wy - 0.04, wz - fz * 0.24), g.player.yaw, v3(0.10, 0.12, 0.38)), 0.38, 0.22, 0.10, 1.0, 0.7, 0.0, MESH_BOX, 0.0)
+        }
+        .Smg => {
+            push_inst(mut insts, mat4_trs_yaw(v3(wx, wy, wz), g.player.yaw, v3(0.10, 0.15, 0.58)), 0.12, 0.13, 0.15, 1.0, 0.35, 0.0, MESH_BOX, 0.0)
+            push_inst(mut insts, mat4_trs_yaw(v3(wx, wy - 0.14, wz), g.player.yaw, v3(0.06, 0.22, 0.09)), 0.10, 0.10, 0.12, 1.0, 0.4, 0.0, MESH_BOX, 0.0)
+        }
+        .Rifle => {
+            push_inst(mut insts, mat4_trs_yaw(v3(wx, wy, wz), g.player.yaw, v3(0.10, 0.13, 0.98)), 0.15, 0.16, 0.18, 1.0, 0.35, 0.0, MESH_BOX, 0.0)
+            push_inst(mut insts, mat4_trs_yaw(v3(wx - fx * 0.22, wy - 0.02, wz - fz * 0.22), g.player.yaw, v3(0.11, 0.13, 0.36)), 0.42, 0.22, 0.10, 1.0, 0.7, 0.0, MESH_BOX, 0.0)
+            push_inst(mut insts, mat4_trs_yaw(v3(wx, wy - 0.15, wz), g.player.yaw, v3(0.07, 0.26, 0.11)), 0.12, 0.11, 0.10, 1.0, 0.5, 0.0, MESH_BOX, 0.0)
+        }
+        .Bazooka => {
+            push_inst(mut insts, mat4_trs_yx(v3(wx, wy + 0.08, wz), g.player.yaw, 1.57, v3(0.22, 1.38, 0.22)), 0.20, 0.34, 0.16, 1.0, 0.42, 0.0, MESH_CYLINDER, 0.0)
+            push_inst(mut insts, mat4_trs_yx(v3(wx + fx * 0.70, wy + 0.08, wz + fz * 0.70), g.player.yaw, -1.57, v3(0.24, 0.32, 0.24)), 0.72, 0.20, 0.12, 1.0, 0.3, 0.4, MESH_CONE, 0.0)
+        }
+        .Grenade => {
+            push_inst(mut insts, mat4_trs_yaw(v3(wx, wy, wz), g.player.yaw, v3(0.22, 0.26, 0.22)), 0.22, 0.46, 0.20, 1.0, 0.35, 0.4, MESH_SPHERE, 0.0)
+        }
+    }
+    if g.player.melee_t > 0.0 {
+        push_inst(mut insts, mat4_trs_yaw(v3(g.player.x + fx * 0.95, wy, g.player.z + fz * 0.95), g.player.yaw + 0.9, v3(1.7, 0.06, 0.16)), 0.90, 0.95, 1.0, 1.0, 0.15, 1.5, MESH_BOX, 0.0)
+    }
+    if g.player.muzzle_t > 0.0 {
+        push_inst(mut insts, mat4_trs_yx(v3(wx + fx * 0.55, wy, wz + fz * 0.55), g.player.yaw, -1.57, v3(0.32, 0.55, 0.32)), 1.0, 0.84, 0.30, 1.0, 0.1, 2.2, MESH_CONE, 0.0)
+    }
+
+    // 7. Real Rigged & Animated CC0 Zombie Models!
+    // walker.glb (0=idle,1=walk,2=run,6=punch,7=death), runner/brute.glb (0=idle,1=walk,2=run,6=attack_1,8=hit,9=death)
+    i = 0u64
+    while i < g.zombies.len() {
+        let z: Zombie3D = g.zombies[i]
+        let mid: u32 = match z.kind { .Walker => MOD_WALKER, .Runner => MOD_RUNNER, .Brute => MOD_BRUTE, .Boss => MOD_BRUTE }
+        let sc: f32 = match z.kind { .Walker => 1.85, .Runner => 1.80, .Brute => 2.45, .Boss => 3.55 }
+        let clip: u32 = if z.dying { if z.kind is .Walker { 7u32 } else { 9u32 } }
+            else if z.hit_flash > 0.0 && !(z.kind is .Walker) { 8u32 }
+            else if z.kind is .Runner { 2u32 }
+            else { 1u32 }
+        let ztr: f32 = if z.hit_flash > 0.0 { 1.6 } else if z.kind is .Boss { 0.22 } else if z.kind is .Brute { 0.28 } else if z.kind is .Runner { 0.34 } else { 0.46 }
+        let ztg: f32 = if z.hit_flash > 0.0 { 0.42 } else if z.kind is .Boss { 0.58 } else if z.kind is .Brute { 0.76 } else if z.kind is .Runner { 0.68 } else { 0.82 }
+        let ztb: f32 = if z.hit_flash > 0.0 { 0.42 } else if z.kind is .Boss { 0.20 } else if z.kind is .Brute { 0.24 } else if z.kind is .Runner { 0.30 } else { 0.38 }
+        let anim_t: f32 = if z.dying { 1.4 - z.death_t } else { z.anim_t * 0.22 }
+        push_mod(mut models, mid, v3(z.x, z.y, z.z), z.yaw + PI, sc, ztr, ztg, ztb, clip, anim_t)
+        i += 1u64
+    }
+
+    // 8. Properly Oriented 3D Bullet Tracers (fixes bug B5!)
+    i = 0u64
+    while i < g.tracers.len() {
+        let tr: Tracer3D = g.tracers[i]
+        let dx: f32 = tr.bx - tr.ax
+        let dy: f32 = tr.by - tr.ay
+        let dz: f32 = tr.bz - tr.az
+        let seg_len: f32 = min_f32(sqrt_f32(dx * dx + dy * dy + dz * dz), 38.0)
+        if seg_len > 0.2 {
+            let yaw_t: f32 = mat_yaw_from_dir(dx, dz)
+            let mx: f32 = tr.ax + (dx / max_f32(seg_len, 0.01)) * (seg_len * 0.35)
+            let my: f32 = tr.ay + dy * 0.35
+            let mz: f32 = tr.az + (dz / max_f32(seg_len, 0.01)) * (seg_len * 0.35)
+            push_inst(mut insts, mat4_trs_yaw(v3(mx, my, mz), yaw_t, v3(0.04, 0.04, min_f32(seg_len * 0.6, 6.0))), 1.0, 0.90, 0.45, 1.0, 0.1, 2.6, MESH_BOX, 0.0)
+        }
+        i += 1u64
+    }
+    i = 0u64
+    while i < g.particles.len() {
+        let p: Particle3D = g.particles[i]
+        let t: f32 = clamp_f32(p.life / max_f32(0.01, p.max_life), 0.0, 1.0)
+        push_inst(mut insts, mat4_trs_yaw(v3(p.x, p.y, p.z), 0.0, v3(p.size * t, p.size * t, p.size * t)), p.r, p.g, p.b, 1.0, 0.5, 0.4, MESH_SPHERE, 0.0)
+        i += 1u64
+    }
+
+    // -----------------------------------------------------------------------
+    // 9. Crisp D3D11 HUD, Minimap, Crosshair, Menus & F3 Debug Overlay
+    // -----------------------------------------------------------------------
+    let white: u32 = pack_rgba(244u32, 242u32, 238u32, 255u32)
+    let gold: u32  = pack_rgba(246u32, 198u32, 82u32, 255u32)
+    let red: u32   = pack_rgba(232u32, 56u32, 52u32, 255u32)
+    let blue: u32  = pack_rgba(86u32, 178u32, 248u32, 255u32)
+    let green: u32 = pack_rgba(110u32, 232u32, 148u32, 255u32)
+    let panel: u32 = pack_rgba(14u32, 16u32, 20u32, 205u32)
+    let cx_s: f32 = w * 0.5
+    let cy_s: f32 = h * 0.5
+
+    if g.player.hit_flash > 0.0 {
+        let ha: u32 = (g.player.hit_flash * 380.0).to_u32()
+        ui_rect(mut quads, 0.0, 0.0, w, 18.0, pack_rgba(220u32, 28u32, 28u32, ha))
+        ui_rect(mut quads, 0.0, h - 18.0, w, 18.0, pack_rgba(220u32, 28u32, 28u32, ha))
+    }
+
+    if g.phase is .Title {
+        ui_rect(mut quads, cx_s - 310.0, cy_s - 165.0, 620.0, 330.0, pack_rgba(14u32, 14u32, 18u32, 215u32))
+        ui_rect(mut quads, cx_s - 310.0, cy_s - 165.0, 620.0, 4.0, red)
+        ui_text(mut quads, "DEADLINE: ASHWOOD 3D", cx_s - 210.0, cy_s - 125.0, 3.5, red)
+        ui_text(mut quads, "REAL GLB 3D MODELS - D3D11 - MINIAUDIO", cx_s - 208.0, cy_s - 76.0, 1.8, gold)
+        ui_text(mut quads, "WASD: MOVE   SHIFT: RUN   SPACE: JUMP", cx_s - 210.0, cy_s - 26.0, 1.75, white)
+        ui_text(mut quads, "F: DRIVE CAR / EXIT   TAB: FULL MAP   MMB: PING", cx_s - 245.0, cy_s + 4.0, 1.65, gold)
+        ui_text(mut quads, "LMB: SHOOT/PUNCH  RMB: KICK/ADS  1-6: WEAPONS", cx_s - 240.0, cy_s + 34.0, 1.6, white)
+        ui_text(mut quads, "E: GRENADE  R: RELOAD  T: TOUCHPAD  M: MUTE", cx_s - 228.0, cy_s + 64.0, 1.6, white)
+        ui_rect(mut quads, cx_s - 170.0, cy_s + 104.0, 340.0, 40.0, pack_rgba(196u32, 42u32, 38u32, 255u32))
+        ui_text(mut quads, "CLICK OR PRESS ENTER TO PLAY", cx_s - 148.0, cy_s + 117.0, 1.8, white)
+    } else {
+        // Real World-Projected Minimap with Roads, Vehicles, Clinic, Ping & Directional Pointer!
+        let mmx: f32 = 16.0; let mmy: f32 = 14.0; let mms: f32 = 144.0
+        let sc: f32 = mms / (WORLD_HALF * 2.0)
+        ui_rect(mut quads, mmx, mmy, mms, mms, pack_rgba(12u32, 16u32, 14u32, 222u32))
+        // Road grid on minimap
+        let r_col: u32 = pack_rgba(68u32, 72u32, 80u32, 255u32)
+        ui_rect(mut quads, mmx, mmy + mms * 0.5 - 4.0, mms, 8.0, r_col)
+        ui_rect(mut quads, mmx + mms * 0.5 - 4.0, mmy, 8.0, mms, r_col)
+        ui_rect(mut quads, mmx, mmy + (70.0 + WORLD_HALF) * sc - 2.0, mms, 4.0, r_col)
+        ui_rect(mut quads, mmx, mmy + (-70.0 + WORLD_HALF) * sc - 2.0, mms, 4.0, r_col)
+        ui_rect(mut quads, mmx + (70.0 + WORLD_HALF) * sc - 2.0, mmy, 4.0, mms, r_col)
+        ui_rect(mut quads, mmx + (-70.0 + WORLD_HALF) * sc - 2.0, mmy, 4.0, mms, r_col)
+        // Enterable Safe House Clinic (green) & Garage (orange)
+        ui_rect(mut quads, mmx + (-18.0 + WORLD_HALF) * sc - 4.0, mmy + (18.0 + WORLD_HALF) * sc - 4.0, 8.0, 8.0, green)
+        ui_rect(mut quads, mmx + (18.0 + WORLD_HALF) * sc - 4.0, mmy + (-18.0 + WORLD_HALF) * sc - 4.0, 8.0, 8.0, gold)
+        // Building footprints
+        i = 0u64
+        while i < g.props.len() {
+            let pr: Prop3D = g.props[i]
+            if pr.model_id >= MOD_HOSPITAL && pr.model_id <= MOD_HOUSE {
+                ui_rect(mut quads, mmx + (pr.x + WORLD_HALF) * sc - 3.0, mmy + (pr.z + WORLD_HALF) * sc - 3.0, 6.0, 6.0, pack_rgba(165u32, 172u32, 186u32, 200u32))
+            }
+            i += 1u64
+        }
+        // Vehicle blips (yellow squares)
+        i = 0u64
+        while i < g.vehicles.len() {
+            let vh: Vehicle3D = g.vehicles[i]
+            ui_rect(mut quads, mmx + (vh.x + WORLD_HALF) * sc - 2.5, mmy + (vh.z + WORLD_HALF) * sc - 2.5, 5.0, 5.0, pack_rgba(250u32, 210u32, 70u32, 255u32))
+            i += 1u64
+        }
+        // Zombie blips
+        i = 0u64
+        while i < g.zombies.len() {
+            let zb: Zombie3D = g.zombies[i]
+            if !zb.dying && !zb.dead {
+                let sz: f32 = if zb.kind is .Boss { 6.0 } else { 3.5 }
+                ui_rect(mut quads, mmx + (zb.x + WORLD_HALF) * sc - sz * 0.5, mmy + (zb.z + WORLD_HALF) * sc - sz * 0.5, sz, sz, red)
+            }
+            i += 1u64
+        }
+        // Active Ping marker on minimap
+        if show_beacon {
+            ui_rect(mut quads, mmx + (obj_x + WORLD_HALF) * sc - 4.0, mmy + (obj_z + WORLD_HALF) * sc - 4.0, 8.0, 8.0, gold)
+        }
+        // Player dot + Directional Pointer showing exact facing direction!
+        let px_m: f32 = mmx + (g.player.x + WORLD_HALF) * sc
+        let pz_m: f32 = mmy + (g.player.z + WORLD_HALF) * sc
+        let dir_x: f32 = -sin_f32(g.player.yaw)
+        let dir_z: f32 = -cos_f32(g.player.yaw)
+        ui_rect(mut quads, px_m + dir_x * 6.0 - 2.0, pz_m + dir_z * 6.0 - 2.0, 4.0, 4.0, white)
+        ui_rect(mut quads, px_m + dir_x * 10.0 - 1.5, pz_m + dir_z * 10.0 - 1.5, 3.0, 3.0, gold)
+        ui_rect(mut quads, px_m - 3.5, pz_m - 3.5, 7.0, 7.0, blue)
+        ui_rect(mut quads, mmx, mmy + mms + 2.0, mms, 22.0, panel)
+        ui_text(mut quads, "[TAB] MAP  MMB:PING", mmx + 6.0, mmy + mms + 8.0, 1.15, gold)
+
+        // Floating 3D-Projected Zombie Health Bars above every visible zombie!
+        i = 0u64
+        while i < g.zombies.len() {
+            let hz: Zombie3D = g.zombies[i]
+            if !hz.dying && !hz.dead {
+                let wx_h: f32 = hz.x
+                let wy_h: f32 = hz.y + hz.height + 0.50
+                let wz_h: f32 = hz.z
+                let cxp: f32 = vp[0] * wx_h + vp[4] * wy_h + vp[8]  * wz_h + vp[12]
+                let cyp: f32 = vp[1] * wx_h + vp[5] * wy_h + vp[9]  * wz_h + vp[13]
+                let cwp: f32 = vp[3] * wx_h + vp[7] * wy_h + vp[11] * wz_h + vp[15]
+                if cwp > 0.5 {
+                    let sxp: f32 = (cxp / cwp * 0.5 + 0.5) * w
+                    let syp: f32 = (0.5 - cyp / cwp * 0.5) * h
+                    if sxp > 20.0 && sxp < w - 20.0 && syp > 20.0 && syp < h - 20.0 {
+                        let bw: f32 = clamp_f32(620.0 / cwp, 32.0, 78.0)
+                        let bhp: f32 = clamp_f32(hz.hp / max_f32(1.0, hz.max_hp), 0.0, 1.0)
+                        ui_rect(mut quads, sxp - bw * 0.5 - 1.0, syp - 1.0, bw + 2.0, 7.0, pack_rgba(10u32, 10u32, 14u32, 210u32))
+                        ui_rect(mut quads, sxp - bw * 0.5, syp, bw * bhp, 5.0, if hz.kind is .Boss { gold } else { red })
+                    }
+                }
+            }
+            i += 1u64
+        }
+
+        // Top-center Wave & Boss bar
+        ui_rect(mut quads, cx_s - 105.0, 14.0, 210.0, 46.0, panel)
+        ui_text(mut quads, "WAVE ${g.wave}", cx_s - 48.0, 20.0, 2.2, gold)
+        let rem: u32 = g.to_spawn + g.zombies.len().to_u32()
+        ui_text(mut quads, "LEFT ${rem}", cx_s - 42.0, 42.0, 1.6, white)
+
+        i = 0u64
+        while i < g.zombies.len() {
+            let bz: Zombie3D = g.zombies[i]
+            if bz.kind is .Boss && !bz.dying && !bz.dead {
+                let bp: f32 = clamp_f32(bz.hp / bz.max_hp, 0.0, 1.0)
+                ui_rect(mut quads, cx_s - 220.0, 70.0, 440.0, 22.0, panel)
+                ui_rect(mut quads, cx_s - 216.0, 74.0, 432.0 * bp, 14.0, red)
+                ui_text(mut quads, "JUGGERNAUT BOSS", cx_s - 76.0, 76.0, 1.5, white)
+                break
+            }
+            i += 1u64
+        }
+
+        // Top-right Score, Headshots & Mission Objective Tracker
+        ui_rect(mut quads, w - 250.0, 14.0, 234.0, 64.0, panel)
+        ui_text(mut quads, "SCORE ${g.score}", w - 236.0, 22.0, 2.0, white)
+        ui_text(mut quads, "KILLS ${g.kills}  HS ${g.headshots}", w - 236.0, 48.0, 1.6, gold)
+
+        let m_txt: str = match g.mission_stage {
+            0u32 => "KILL 5 ZOMBIES (${g.kills}/5)"
+            1u32 => "ENTER CLINIC [GREEN]"
+            2u32 => "DRIVE A CAR [F]"
+            3u32 => "SURVIVE WAVE 2"
+            4u32 => "KILL 20 ZOMBIES (${g.kills}/20)"
+            _ => "ALL MISSIONS DONE!"
+        }
+        ui_rect(mut quads, w - 250.0, 84.0, 234.0, 44.0, panel)
+        ui_text(mut quads, "MISSION ${g.mission_stage + 1u32}/5", w - 236.0, 90.0, 1.3, green)
+        ui_text(mut quads, m_txt, w - 236.0, 108.0, 1.35, white)
+
+        if g.mission_banner_t > 0.0 {
+            ui_rect(mut quads, cx_s - 180.0, 108.0, 360.0, 34.0, pack_rgba(18u32, 42u32, 26u32, 225u32))
+            ui_text(mut quads, "MISSION COMPLETE! +500", cx_s - 126.0, 118.0, 1.7, green)
+        }
+
+        // Interaction Prompt for Drivable Vehicles
+        if g.in_vehicle < g.vehicles.len() {
+            let vh: Vehicle3D = g.vehicles[g.in_vehicle]
+            let kmh: u32 = abs_f32(vh.speed * 3.6).to_u32()
+            ui_rect(mut quads, cx_s - 155.0, h - 134.0, 310.0, 36.0, panel)
+            ui_text(mut quads, "${vehicle_label(vh.model_id)}  ${kmh} KM/H  [F] EXIT", cx_s - 140.0, h - 122.0, 1.45, gold)
+        } else if g.near_vehicle < g.vehicles.len() {
+            let vh: Vehicle3D = g.vehicles[g.near_vehicle]
+            ui_rect(mut quads, cx_s - 135.0, h - 134.0, 270.0, 34.0, panel)
+            ui_text(mut quads, "[F] DRIVE ${vehicle_label(vh.model_id)}", cx_s - 110.0, h - 122.0, 1.55, gold)
+        }
+
+        // Expandable Full-Screen Map Overlay ([TAB])
+        if g.map_open {
+            let fm: f32 = 460.0
+            let fmx: f32 = cx_s - fm * 0.5
+            let fmy: f32 = cy_s - fm * 0.5
+            let fsc: f32 = fm / (WORLD_HALF * 2.0)
+            ui_rect(mut quads, fmx - 10.0, fmy - 34.0, fm + 20.0, fm + 58.0, pack_rgba(10u32, 14u32, 18u32, 240u32))
+            ui_text(mut quads, "ASHWOOD OPEN WORLD MAP  (290M x 290M)", fmx + 16.0, fmy - 24.0, 1.55, gold)
+            let fr_col: u32 = pack_rgba(72u32, 76u32, 84u32, 255u32)
+            ui_rect(mut quads, fmx, fmy + fm * 0.5 - 10.0, fm, 20.0, fr_col)
+            ui_rect(mut quads, fmx + fm * 0.5 - 10.0, fmy, 20.0, fm, fr_col)
+            ui_rect(mut quads, fmx, fmy + (70.0 + WORLD_HALF) * fsc - 6.0, fm, 12.0, fr_col)
+            ui_rect(mut quads, fmx, fmy + (-70.0 + WORLD_HALF) * fsc - 6.0, fm, 12.0, fr_col)
+            ui_rect(mut quads, fmx + (70.0 + WORLD_HALF) * fsc - 6.0, fmy, 12.0, fm, fr_col)
+            ui_rect(mut quads, fmx + (-70.0 + WORLD_HALF) * fsc - 6.0, fmy, 12.0, fm, fr_col)
+            ui_rect(mut quads, fmx + (-18.0 + WORLD_HALF) * fsc - 10.0, fmy + (18.0 + WORLD_HALF) * fsc - 10.0, 20.0, 20.0, green)
+            ui_text(mut quads, "CLINIC", fmx + (-18.0 + WORLD_HALF) * fsc - 18.0, fmy + (18.0 + WORLD_HALF) * fsc + 12.0, 1.1, green)
+            ui_rect(mut quads, fmx + (18.0 + WORLD_HALF) * fsc - 10.0, fmy + (-18.0 + WORLD_HALF) * fsc - 10.0, 20.0, 20.0, gold)
+            ui_text(mut quads, "GARAGE", fmx + (18.0 + WORLD_HALF) * fsc - 18.0, fmy + (-18.0 + WORLD_HALF) * fsc + 12.0, 1.1, gold)
+            ui_text(mut quads, "HOSPITAL", fmx + (-34.0 + WORLD_HALF) * fsc - 20.0, fmy + (-34.0 + WORLD_HALF) * fsc, 1.1, white)
+            ui_text(mut quads, "GAS STN", fmx + (38.0 + WORLD_HALF) * fsc - 20.0, fmy + (-34.0 + WORLD_HALF) * fsc, 1.1, white)
+            ui_text(mut quads, "SCHOOL", fmx + (0.0 + WORLD_HALF) * fsc - 18.0, fmy + (-52.0 + WORLD_HALF) * fsc, 1.1, white)
+            ui_text(mut quads, "TOWN HALL", fmx + (-40.0 + WORLD_HALF) * fsc - 24.0, fmy + (40.0 + WORLD_HALF) * fsc, 1.1, white)
+            i = 0u64
+            while i < g.vehicles.len() {
+                let vh: Vehicle3D = g.vehicles[i]
+                ui_rect(mut quads, fmx + (vh.x + WORLD_HALF) * fsc - 4.0, fmy + (vh.z + WORLD_HALF) * fsc - 4.0, 8.0, 8.0, gold)
+                i += 1u64
+            }
+            i = 0u64
+            while i < g.zombies.len() {
+                let zb: Zombie3D = g.zombies[i]
+                if !zb.dying && !zb.dead {
+                    ui_rect(mut quads, fmx + (zb.x + WORLD_HALF) * fsc - 3.5, fmy + (zb.z + WORLD_HALF) * fsc - 3.5, 7.0, 7.0, red)
+                }
+                i += 1u64
+            }
+            if show_beacon {
+                ui_rect(mut quads, fmx + (obj_x + WORLD_HALF) * fsc - 6.0, fmy + (obj_z + WORLD_HALF) * fsc - 6.0, 12.0, 12.0, gold)
+                ui_text(mut quads, "PING", fmx + (obj_x + WORLD_HALF) * fsc - 14.0, fmy + (obj_z + WORLD_HALF) * fsc + 10.0, 1.1, gold)
+            }
+            let fpx: f32 = fmx + (g.player.x + WORLD_HALF) * fsc
+            let fpz: f32 = fmy + (g.player.z + WORLD_HALF) * fsc
+            let fdx: f32 = -sin_f32(g.player.yaw)
+            let fdz: f32 = -cos_f32(g.player.yaw)
+            ui_rect(mut quads, fpx + fdx * 10.0 - 3.0, fpz + fdz * 10.0 - 3.0, 6.0, 6.0, white)
+            ui_rect(mut quads, fpx - 5.0, fpz - 5.0, 10.0, 10.0, blue)
+            ui_text(mut quads, "GREEN: CLINIC   GOLD: CAR/PING   RED: ZOMBIE   [TAB] CLOSE", fmx + 14.0, fmy + fm + 6.0, 1.15, white)
+        }
+
+        // Bottom-left Health, Armor, Stamina
+        let hp_p: f32 = clamp_f32(g.player.hp / g.player.max_hp, 0.0, 1.0)
+        let ar_p: f32 = clamp_f32(g.player.armor / g.player.max_armor, 0.0, 1.0)
+        let st_p: f32 = clamp_f32(g.player.stamina / 100.0, 0.0, 1.0)
+        ui_rect(mut quads, 16.0, h - 92.0, 260.0, 76.0, panel)
+        ui_text(mut quads, "HP ${g.player.hp.to_u32()}  AR ${g.player.armor.to_u32()}", 28.0, h - 84.0, 1.7, white)
+        ui_rect(mut quads, 28.0, h - 62.0, 236.0, 11.0, pack_rgba(52u32, 20u32, 20u32, 255u32))
+        ui_rect(mut quads, 28.0, h - 62.0, 236.0 * hp_p, 11.0, red)
+        ui_rect(mut quads, 28.0, h - 46.0, 236.0, 8.0, pack_rgba(20u32, 34u32, 52u32, 255u32))
+        ui_rect(mut quads, 28.0, h - 46.0, 236.0 * ar_p, 8.0, blue)
+        ui_rect(mut quads, 28.0, h - 32.0, 236.0, 6.0, pack_rgba(22u32, 40u32, 32u32, 255u32))
+        ui_rect(mut quads, 28.0, h - 32.0, 236.0 * st_p, 6.0, green)
+
+        // Bottom-right Weapon & Ammo
+        let mag: u32 = current_mag(g.player)
+        let res: str = match g.player.weapon {
+            .Pistol => "INF"
+            .Shotgun => "${g.player.shotgun_res}"
+            .Smg => "${g.player.smg_res}"
+            .Rifle => "${g.player.rifle_res}"
+            .Bazooka => "${g.player.bazooka_res}"
+            .Grenade => "THROW"
+        }
+        ui_rect(mut quads, w - 310.0, h - 82.0, 294.0, 66.0, panel)
+        ui_text(mut quads, "[1-6] ${weapon_name(g.player.weapon)}", w - 298.0, h - 74.0, 1.6, gold)
+        if g.player.reload_t > 0.0 {
+            ui_text(mut quads, "RELOADING...", w - 298.0, h - 50.0, 2.0, red)
+        } else {
+            ui_text(mut quads, "${mag} / ${res}", w - 298.0, h - 50.0, 2.2, white)
+        }
+        ui_text(mut quads, "[E] GRENADE (${g.player.grenades})  [RMB] KICK", w - 298.0, h - 28.0, 1.25, green)
+
+        // Crosshair & Hitmarker
+        let gap: f32 = if g.player.ads { 4.0 } else { 8.0 + g.player.recoil * 160.0 }
+        let chc: u32 = if g.hitmarker_t > 0.0 { if g.hitmarker_hs { red } else { gold } } else { white }
+        ui_rect(mut quads, cx_s - gap - 9.0, cy_s - 1.0, 9.0, 2.0, chc)
+        ui_rect(mut quads, cx_s + gap,       cy_s - 1.0, 9.0, 2.0, chc)
+        ui_rect(mut quads, cx_s - 1.0, cy_s - gap - 9.0, 2.0, 9.0, chc)
+        ui_rect(mut quads, cx_s - 1.0, cy_s + gap,       2.0, 9.0, chc)
+
+        if g.phase is .WaveClear {
+            ui_rect(mut quads, cx_s - 200.0, 110.0, 400.0, 48.0, pack_rgba(18u32, 34u32, 24u32, 225u32))
+            ui_text(mut quads, "WAVE ${g.wave} CLEARED!", cx_s - 118.0, 125.0, 2.4, green)
+        } else if g.phase is .Paused {
+            ui_rect(mut quads, cx_s - 150.0, cy_s - 60.0, 300.0, 120.0, panel)
+            ui_text(mut quads, "PAUSED", cx_s - 56.0, cy_s - 34.0, 3.0, gold)
+            ui_text(mut quads, "ESC/P TO RESUME", cx_s - 84.0, cy_s + 16.0, 1.8, white)
+        } else if g.phase is .GameOver {
+            ui_rect(mut quads, cx_s - 210.0, cy_s - 120.0, 420.0, 240.0, pack_rgba(24u32, 12u32, 14u32, 235u32))
+            ui_text(mut quads, "YOU DIED", cx_s - 88.0, cy_s - 92.0, 3.6, red)
+            ui_text(mut quads, "WAVE ${g.wave}  KILLS ${g.kills}", cx_s - 106.0, cy_s - 32.0, 2.0, white)
+            ui_text(mut quads, "SCORE ${g.score}  BEST ${g.best_score}", cx_s - 120.0, cy_s + 2.0, 2.0, gold)
+            ui_rect(mut quads, cx_s - 150.0, cy_s + 48.0, 300.0, 42.0, pack_rgba(196u32, 42u32, 38u32, 255u32))
+            ui_text(mut quads, "CLICK OR ENTER TO RESTART", cx_s - 134.0, cy_s + 62.0, 1.7, white)
+        }
+    }
+
+    // F3 Live Performance & Debug Overlay
+    if g.show_debug {
+        ui_rect(mut quads, 16.0, 180.0, 276.0, 96.0, panel)
+        ui_text(mut quads, "FPS ${g.fps.to_u32()}  DRAWS ${g.draw_calls}", 26.0, 188.0, 1.6, green)
+        ui_text(mut quads, "GLB ${g.loaded_models}/24  MODS ${g.model_count}", 26.0, 210.0, 1.6, gold)
+        ui_text(mut quads, "INST ${g.inst_count}  Z ${g.zombies.len()}", 26.0, 232.0, 1.6, white)
+        let tp: str = if g.touchpad_mode { "ON" } else { "OFF" }
+        ui_text(mut quads, "TOUCHPAD [T]: ${tp}", 26.0, 254.0, 1.6, gold)
+    }
+
+    frame
+}

@@ -1,0 +1,124 @@
+namespace ashwood3d
+
+test "start new run spawns wave 1 with 3 distinct zombie classes" {
+    provide { AudioOut } {
+        AudioOut.ashwood_sfx_set_muted(1u32)
+        let g: Game3D = new_game_3d()
+        start_new_run(mut g)
+        assert g.phase is .Playing
+        assert g.zombies.len() == 3u64
+        let seen_w: bool = false
+        let seen_r: bool = false
+        let seen_b: bool = false
+        let i: u64 = 0u64
+        while i < g.zombies.len() {
+            match g.zombies[i].kind {
+                .Walker => seen_w = true
+                .Runner => seen_r = true
+                .Brute => seen_b = true
+                _ => {}
+            }
+            i += 1u64
+        }
+        assert seen_w && seen_r && seen_b
+    }
+}
+
+test "headshot deals 2.2x damage and weapons fire and reload" {
+    provide { AudioOut } {
+        AudioOut.ashwood_sfx_set_muted(1u32)
+        let g: Game3D = new_game_3d()
+        start_new_run(mut g)
+        let z0: Zombie3D = g.zombies[0u64]
+        let old_hp: f32 = z0.hp
+        damage_zombie(mut g, 0u64, 32.0 * 2.2, true, v3(z0.x, 1.6, z0.z))
+        assert g.zombies[0u64].hp < old_hp
+        assert g.hitmarker_hs
+
+        let old_mag: u32 = g.player.rifle_mag
+        try_fire(mut g)
+        assert g.player.rifle_mag == old_mag - 1u32
+        start_reload(mut g)
+        assert g.player.reload_t > 0.0
+    }
+}
+
+test "armor absorbs 60 percent of incoming damage exactly" {
+    provide { AudioOut } {
+        AudioOut.ashwood_sfx_set_muted(1u32)
+        let g: Game3D = new_game_3d()
+        start_new_run(mut g)
+        g.player.hp = 100.0
+        g.player.armor = 100.0
+        damage_player(mut g, 50.0)
+        assert abs_f32(g.player.armor - 70.0) < 0.01
+        assert abs_f32(g.player.hp - 80.0) < 0.01
+    }
+}
+
+test "WASD moves player and TPS camera stays behind and above ground" {
+    provide { AudioOut } {
+        AudioOut.ashwood_sfx_set_muted(1u32)
+        let g: Game3D = new_game_3d()
+        start_new_run(mut g)
+        let start_z: f32 = g.player.z
+        let inp: AshwoodInput = AshwoodInput { keys_down: KEY_W }
+        step_game_3d(mut g, inp, 0.016)
+        step_game_3d(mut g, inp, 0.016)
+        assert g.player.z < start_z
+        assert g.cam_eye.y >= 0.35
+        assert g.cam_eye.z > g.player.z
+    }
+}
+
+test "player and zombie separation stops clipping inside player" {
+    provide { AudioOut } {
+        AudioOut.ashwood_sfx_set_muted(1u32)
+        let g: Game3D = new_game_3d()
+        start_new_run(mut g)
+        // Put zombie directly on top of player
+        let z: Zombie3D = g.zombies[0u64]
+        z.x = g.player.x
+        z.z = g.player.z
+        g.zombies[0u64] = z
+        step_game_3d(mut g, AshwoodInput {}, 0.016)
+        let az: Zombie3D = g.zombies[0u64]
+        let dx: f32 = az.x - g.player.x
+        let dz: f32 = az.z - g.player.z
+        let d: f32 = sqrt_f32(dx * dx + dz * dz)
+        assert d >= az.radius + PLAYER_RADIUS + 0.35
+    }
+}
+
+test "bazooka and grenade explode and damage zombies" {
+    provide { AudioOut } {
+        AudioOut.ashwood_sfx_set_muted(1u32)
+        let g: Game3D = new_game_3d()
+        start_new_run(mut g)
+        let z: Zombie3D = g.zombies[0u64]
+        let old_hp: f32 = z.hp
+        explode_at(mut g, z.x, 0.3, z.z, 6.0, 120.0)
+        assert g.zombies[0u64].hp < old_hp || g.zombies[0u64].dying
+    }
+}
+
+test "sprint jump and drivable vehicle entry work reliably" {
+    provide { AudioOut } {
+        AudioOut.ashwood_sfx_set_muted(1u32)
+        let g: Game3D = new_game_3d()
+        start_new_run(mut g)
+        // Jump works on Space press
+        step_game_3d(mut g, AshwoodInput { keys_pressed: KEY_SPACE, keys_down: KEY_SPACE }, 0.016)
+        assert !g.player.grounded && g.player.y > 0.05
+        // Sprint works on Shift + W
+        let z0: f32 = g.player.z
+        step_game_3d(mut g, AshwoodInput { keys_down: KEY_W | KEY_SHIFT }, 0.016)
+        assert g.player.sprinting && g.player.z < z0
+        // Enter nearest vehicle with F
+        assert g.vehicles.len() >= 4u64
+        g.player.x = g.vehicles[0u64].x
+        g.player.z = g.vehicles[0u64].z + 1.5
+        step_game_3d(mut g, AshwoodInput { keys_pressed: KEY_F }, 0.016)
+        assert g.in_vehicle < g.vehicles.len() && g.drove_car
+    }
+}

@@ -1,0 +1,28 @@
+# Build outputs & staging
+build/
+android/_stage/
+android/debug.keystore
+*.exe
+*.apk
+*.idsig
+*.so
+*.o
+*.obj
+*.lib
+*.tmp
+*.bin
+
+# Temporary captures & diagnostics
+ashwood_diag.txt
+screenshots/*.bmp
+testing/android/recordings/*.mp4
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+assets/_backup_voxel/
+

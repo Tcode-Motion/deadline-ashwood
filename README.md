@@ -25,7 +25,15 @@ Built with **Blood**, **C17/C23**, **OpenGL ES 3.0**, **Direct3D 11**, and **min
 
 ---
 
-## Screenshots (Captured on Physical Vivo T3 Lite 5G)
+## Screenshots
+
+### PC Version (Windows Direct3D 11)
+
+| Ashwood Town (PC) | Combat & Survival HUD (PC) |
+|---|---|
+| ![PC Town](screenshots/shot_0.png) | ![PC Combat](screenshots/shot_1.png) |
+
+### Mobile Version (Android OpenGL ES 3.0 — Vivo T3 Lite 5G)
 
 | Morning (`06:36`) & Combat | Clear Daylight (`10:37`) |
 |---|---|
@@ -75,6 +83,28 @@ Built with **Blood**, **C17/C23**, **OpenGL ES 3.0**, **Direct3D 11**, and **min
 ### Windows
 1. Download [`deadline-ashwood-release.exe`](https://github.com/Tcode-Motion/deadline-ashwood/releases/download/v1.0.0/deadline-ashwood-release.exe).
 2. Run directly on Windows 10/11 (no dedicated GPU required — verified on Intel Iris Xe).
+
+---
+
+<details>
+<summary><b>12 Sun Breathing Forms (Click to expand)</b></summary>
+
+| # | Form | Type | Cost / CD |
+|---|---|---|---|
+| 1 | Dance | Arc Slash | `12E` / `1.2s` |
+| 2 | Clear Blue Sky | 360° Ring | `18E` / `1.8s` |
+| 3 | Raging Sun | Dual Cross | `22E` / `2.2s` |
+| 4 | Burning Bones | Spiral Wall | `20E` / `2.0s` |
+| 5 | Setting Sun Trans. | High Cleave | `24E` / `2.4s` |
+| 6 | Solar Heat Haze | Dash Lunge | `20E` / `2.0s` |
+| 7 | Beneficent Radiance | Flame Pillar | `26E` / `2.6s` |
+| 8 | Sunflower Thrust | Pierce Spear | `28E` / `2.8s` |
+| 9 | Dragon Sun Halo | Dragon Halo | `36E` / `4.0s` |
+| 10 | Fire Wheel | Fire Wheel | `26E` / `2.6s` |
+| 11 | Fake Rainbow | Evade Flash | `16E` / `1.6s` |
+| 12 | Flame Dance | Twin Finisher | `42E` / `5.5s` |
+
+</details>
 
 ---
 

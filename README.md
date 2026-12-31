@@ -1,12 +1,11 @@
 <div align="center">
 
-![DEADLINE: ASHWOOD 3D Banner](docs/social_preview.png)
-
 # DEADLINE: ASHWOOD 3D
 
 **A lightweight, open-source 3D zombie-apocalypse survival shooter for Android & Windows.**  
-Built with **Blood**, **C17/C23**, **OpenGL ES 3.0**, **Direct3D 11**, and **miniaudio**.
+Built with the [**Blood programming language**](https://github.com/anomalyco/blood), **C17/C23**, **OpenGL ES 3.0**, **Direct3D 11**, and **miniaudio**.
 
+[![Made with Blood](https://img.shields.io/badge/Made%20with-Blood-DC2626?style=for-the-badge)](https://github.com/anomalyco/blood)
 [![Release v1.0.0](https://img.shields.io/badge/release-v1.0.0-orange?style=for-the-badge)](https://github.com/Tcode-Motion/deadline-ashwood/releases/tag/v1.0.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge)](LICENSE)
 [![Android arm64](https://img.shields.io/badge/Android-5.41%20MB%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Tcode-Motion/deadline-ashwood/releases/download/v1.0.0/deadline-ashwood-release.apk)

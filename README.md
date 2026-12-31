@@ -1,5 +1,7 @@
 <div align="center">
 
+![DEADLINE: ASHWOOD 3D Banner](docs/social_preview.png)
+
 # DEADLINE: ASHWOOD 3D
 
 **A lightweight, open-source 3D zombie-apocalypse survival shooter for Android & Windows.**  

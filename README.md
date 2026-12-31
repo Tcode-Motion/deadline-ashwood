@@ -29,25 +29,25 @@ Built with **Blood**, **C17/C23**, **OpenGL ES 3.0**, **Direct3D 11**, and **min
 
 ## Screenshots
 
-### PC Version (Windows Direct3D 11)
-
-| Ashwood Town (PC) | Combat & Survival HUD (PC) |
-|---|---|
-| ![PC Town](screenshots/shot_0.png) | ![PC Combat](screenshots/shot_1.png) |
-
 ### Mobile Version (Android OpenGL ES 3.0 — Vivo T3 Lite 5G)
 
 | Morning (`06:36`) & Combat | Clear Daylight (`10:37`) |
 |---|---|
 | ![Morning Gameplay](testing/android/screenshots/iter2/01_morning.png) | ![Noon Daylight](testing/android/screenshots/iter2/03_noon.png) |
 
-| Dusk & Night Streetlamps (`18:38`) | Armory Shop (`HOME`) |
+| Afternoon (`14:38`) | Dusk & Night Streetlamps (`18:38`) |
 |---|---|
-| ![Dusk Streetlamp](testing/android/screenshots/iter2/05_night.png) | ![Armory Shop](testing/android/screenshots/iter1/05_shop.png) |
+| ![Afternoon Gameplay](testing/android/screenshots/iter2/04_sunset.png) | ![Dusk Streetlamp](testing/android/screenshots/iter2/05_night.png) |
 
-| Vehicles & Town Street | Real-World Streamed Map |
+| Armory Shop (`HOME`) | Real-World Streamed Map |
 |---|---|
-| ![Vehicles](testing/android/screenshots/iter2/02_vehicle.png) | ![Big Map](testing/android/screenshots/iter0/04_map.png) |
+| ![Armory Shop](testing/android/screenshots/iter1/05_shop.png) | ![Big Map](testing/android/screenshots/iter0/04_map.png) |
+
+### PC Version (Windows Direct3D 11)
+
+| Ashwood Town & Street (PC) | Combat & Survival HUD (PC) |
+|---|---|
+| ![PC Town](screenshots/shot_0.png) | ![PC Combat](screenshots/shot_1.png) |
 
 ---
 
@@ -107,6 +107,29 @@ Built with **Blood**, **C17/C23**, **OpenGL ES 3.0**, **Direct3D 11**, and **min
 | 12 | Flame Dance | Twin Finisher | `42E` / `5.5s` |
 
 </details>
+
+---
+
+## How to Play
+
+1. **Move & Look:** Use the left joystick (or `WASD`) to move and drag the right side of the screen (or mouse) to aim.
+2. **Shoot & Reload:** Switch weapons with the bottom strip (**`PST`, `SHT`, `SMG`, `AK`, `RPG`, `GRN`, `KTN`**). Aim for headshots (`2.2×` red crit damage!). Watch your draw/reload bar.
+3. **Katana & Sun Breathing:** Equip **`KTN`** and tap **`FIRE`** for lunge-slash combos, or tap the amber **`SUN`** button to unleash your selected **Sun Breathing Form (1–12)**. Tap **`SUN F# MENU`** to pick any form.
+4. **Survive & Complete Objectives:** Keep **HP**, **Armor**, **Food**, and **Water** up. Follow the **`OBJ`** tracker in the top-left to earn cash bonuses, then visit **`HOME`** to buy ammo, weapons, medkits, and supplies.
+5. **Vehicles & Day-Night Cycle:** Drive cars to explore faster—but watch out, **zombies can smash and explode occupied cars**! Each full 24h day lasts **2 real hours** (`1h` Day + `1h` Night).
+
+---
+
+## Contributing
+
+Contributions are very welcome! Whether you want to help with:
+- Better rigged low-poly 3D characters, zombies, or city maps (`.glb`)
+- Recorded voice lines for all 12 Sun Breathing forms (`.wav`)
+- Porting the latest Android features to the Windows Direct3D 11 build
+- Additional PC screenshots, gameplay balance, or bug fixes
+
+Check out [CONTRIBUTING.md](CONTRIBUTING.md), fork the repo, and open a Pull Request!  
+If you enjoy **DEADLINE: ASHWOOD 3D**, please give the repo a ⭐ on GitHub.
 
 ---
 
